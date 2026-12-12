@@ -1,0 +1,2099 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CNC Planung">
+<meta name="mobile-web-app-capable" content="yes">
+<title>CNC Mechanik – Schichtplanung & Auslastung</title>
+<link rel="manifest" href="data:application/manifest+json,{'name':'CNC Schichtplanung','short_name':'CNC Plan','start_url':'.','display':'standalone','background_color':'#0b1220','theme_color':'#0064C8','icons':[{'src':'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect fill=%22%230064C8%22 width=%22100%22 height=%22100%22 rx=%2220%22/><text x=%2250%22 y=%2262%22 font-size=%2240%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22sans-serif%22 font-weight=%22bold%22>CNC</text></svg>','sizes':'any','type':'image/svg+xml'}]}">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0b1220;--card:#152033;--ink:#e8eef6;--mut:#8b9bb0;--line:#2a3a50;
+  --acc:#0064C8;--accbg:#0d2a4a;--ok:#2ecc71;--warn:#f0b429;--bad:#ff6b61;
+  --surface:#152033;--track:#0e1726;--num:ui-monospace,"Cascadia Mono","SF Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15.5px/1.45 Barlow,system-ui,sans-serif}
+body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
+
+/* Topbar (einklappbar auf Mobilgeräten) */
+.topbar{
+  position:sticky;top:0;z-index:40;
+  background:var(--card);border-bottom:1px solid var(--line);
+  box-shadow:0 4px 16px rgba(0,0,0,.38);
+}
+.topbar-inner{
+  max-width:1160px;margin:0 auto;padding:8px 14px;
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.logo{display:flex;align-items:center;gap:10px;margin-right:auto}
+.logo svg{height:32px;width:auto}
+.logo strong{font:700 15px "Barlow Semi Condensed",sans-serif;letter-spacing:.02em}
+.cur-view-lbl{display:none;font-size:13px;color:#7eb8f0;font-weight:600;background:var(--accbg);padding:3px 9px;border-radius:999px;border:1px solid var(--acc)}
+.menu-toggle{
+  display:none;min-height:38px;padding:6px 12px;border:1.5px solid var(--line);
+  background:var(--bg);color:var(--ink);border-radius:8px;cursor:pointer;font-weight:700;font-size:14px;
+}
+.nav-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.navbtn{
+  min-height:38px;padding:7px 13px;border:1.5px solid var(--line);
+  background:transparent;color:var(--ink);border-radius:8px;cursor:pointer;font-weight:600;font-size:14px;
+}
+.navbtn[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff}
+.navbtn.warn-dot{position:relative}
+.navbtn.warn-dot::after{content:"";position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--warn)}
+
+.mobile-backup{display:none;width:100%;padding-top:8px;margin-top:4px;border-top:1px solid var(--line);gap:8px;align-items:center;justify-content:space-between}
+
+@media(max-width:780px){
+  .cur-view-lbl{display:inline-block}
+  .menu-toggle{display:inline-flex;align-items:center;gap:6px}
+  .nav-links{display:none;width:100%;flex-direction:column;align-items:stretch;padding-top:6px}
+  .topbar.open .nav-links{display:flex}
+  .topbar.open .mobile-backup{display:flex}
+  .navbtn{text-align:left;width:100%}
+}
+
+.wrap{max-width:1160px;margin:0 auto;padding:14px 14px 40px}
+
+h1{font:700 22px/1.15 "Barlow Semi Condensed",sans-serif;margin:0 0 10px}
+h2{font:700 17px "Barlow Semi Condensed",sans-serif;margin:18px 0 8px}
+.hint{color:var(--mut);font-size:13.5px;margin:5px 0}
+.btn{
+  min-height:38px;padding:7px 12px;border:1.5px solid var(--acc);
+  background:var(--accbg);color:#7eb8f0;border-radius:8px;cursor:pointer;font-weight:600;font:inherit;font-size:14px;
+}
+.btn:hover{filter:brightness(1.12)}
+.btn.s{min-height:34px;padding:4px 10px;font-size:13px}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.ghost{background:transparent;border-color:var(--line);color:var(--mut)}
+.btn.ghost:hover{color:var(--ink);border-color:var(--acc)}
+.btn.danger{background:transparent;border-color:var(--bad);color:var(--bad)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+.ok{color:var(--ok)}.wn{color:var(--warn)}.bd{color:var(--bad)}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px;margin-bottom:12px}
+.days{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}
+.chip{
+  flex:1 0 auto;text-align:center;line-height:1.15;padding:6px 10px;
+  min-height:42px;border:1.5px solid var(--line);background:var(--card);border-radius:8px;cursor:pointer;font-weight:600;color:inherit;font:inherit;
+}
+.chip[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff}
+.chip.we{border-style:dashed}
+.chip small{display:block;font-weight:400;opacity:.8;font-size:12px}
+.wnv{display:flex;gap:8px;align-items:center;margin:8px 0}
+.wnv .wl{flex:1;text-align:center}
+.wnv .wl small{display:block;color:var(--mut)}
+
+/* Auslastungsbalken pro Mitarbeiter */
+.lrow{display:grid;grid-template-columns:150px 1fr 220px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.lrow:last-child{border-bottom:0}
+.lname{font-weight:700}
+.rl{display:block;font-size:11.5px;color:var(--mut);font-weight:400}
+.bar{position:relative;height:14px;background:var(--bg);border-radius:5px;overflow:hidden;border:1px solid var(--line)}
+.bar span{display:block;height:100%;transition:width .2s}
+.bar .mark90{position:absolute;top:0;bottom:0;left:90%;width:2px;background:rgba(255,255,255,.45)}
+.lsum{text-align:right;font-weight:700;font-size:13px;font-family:var(--num)}
+
+/* Maschinenkarten in Schichtplanung */
+.m{background:var(--card);border:1px solid var(--line);border-left:7px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
+.m.u{outline:2px solid var(--bad)}
+.st-ok{border-left-color:var(--ok)}.st-warn{border-left-color:var(--warn)}.st-bad{border-left-color:var(--bad)}.st-blue{border-left-color:var(--acc)}.st-none{border-left-color:var(--line)}
+.mh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.mn{font:700 17px "Barlow Semi Condensed",sans-serif}
+.mn small{font:400 13px Barlow;color:var(--mut)}
+.md{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;margin:10px 0;align-items:end}
+label{font-size:12px;color:var(--mut);display:block;margin-bottom:3px}
+select,input[type=time],input[type=number],input[type=text],input[type=date],textarea{
+  width:100%;min-height:38px;padding:6px 9px;border:1.5px solid var(--line);
+  border-radius:7px;background:var(--bg);color:var(--ink);font:inherit;font-size:14px;
+}
+select:focus,input:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:1px}
+.sr{display:grid;grid-template-columns:1.3fr 100px 26px 100px 38px;gap:6px;align-items:center;margin:5px 0}
+.x{min-height:38px;border:1.5px solid var(--line);border-radius:7px;background:var(--card);color:var(--bad);cursor:pointer;font-weight:700}
+.add{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.ol{margin:8px 0;padding:9px 11px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font-size:13.5px}
+.leg{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0;font-size:13px}
+.leg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+
+/* Badges & Warnungen */
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700}
+.badge.ein{background:#1a3a2a;color:var(--ok)}
+.badge.bed{background:#1a2a3a;color:#7eb8f0}
+.badge.warn{background:#3d2e10;color:var(--warn);border:1px solid var(--warn)}
+.badge.ok{background:#153625;color:var(--ok);border:1px solid var(--ok)}
+.badge.info{background:var(--accbg);color:#7eb8f0;border:1px solid var(--acc)}
+.sync-banner{
+  display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;
+  background:#2d220d;border:1px solid var(--warn);color:#f7d070;
+  padding:8px 12px;border-radius:8px;margin:8px 0;font-size:13.5px;
+}
+
+/* Matrix */
+.matrix{overflow-x:auto}
+.matrix table{border-collapse:collapse;width:100%;min-width:640px;font-size:13.5px}
+.matrix th,.matrix td{padding:6px 8px;border:1px solid var(--line);text-align:center}
+.matrix th:first-child,.matrix td:first-child{text-align:left;position:sticky;left:0;background:var(--card);z-index:1}
+.matrix th{background:var(--bg);font-weight:600}
+.matrix input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+.er{display:grid;grid-template-columns:1.2fr 120px 1fr 40px;gap:8px;align-items:center;margin:6px 0}
+.shifts{display:flex;flex-wrap:wrap;gap:6px}
+.shifts label{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--ink);margin:0}
+
+/* Aufträge-Karten mit Farbbalken links */
+.oc{
+  display:block;width:100%;text-align:left;margin:8px 0;cursor:pointer;
+  background:var(--card);color:var(--ink);font:inherit;
+  border:1px solid var(--line);border-left:7px solid var(--line);
+  border-radius:10px;padding:12px;transition:border-color .15s;
+}
+.oc:hover{border-color:var(--acc)}
+.oc.st-ok{border-left-color:var(--ok)}
+.oc.st-warn{border-left-color:var(--warn)}
+.oc.st-bad{border-left-color:var(--bad)}
+.oc.st-blue{border-left-color:var(--acc)}
+.oc.st-none{border-left-color:var(--line)}
+.oc .bar{margin:6px 0}
+.oc .bar span{background:var(--acc)}
+.fr{display:grid;grid-template-columns:180px 1fr;gap:8px;align-items:center;margin:8px 0}
+
+/* Zeitumrechnung min:sec <-> dezimal */
+.time-conv{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center}
+.time-conv-sub{display:flex;gap:6px;align-items:center}
+.time-conv-sub input{text-align:right;font-family:var(--num)}
+.time-conv-sub span{font-size:12.5px;color:var(--mut);white-space:nowrap}
+
+/* Aufklappbare Folgeaufträge */
+.next-ord-box{
+  margin-top:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);overflow:hidden;
+}
+.next-ord-box summary{
+  padding:10px 12px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between;
+  background:rgba(0,100,200,.08);color:#7eb8f0;user-select:none;
+}
+.next-ord-box summary:hover{background:rgba(0,100,200,.14)}
+.next-ord-inner{padding:12px;border-top:1px solid var(--line)}
+
+/* Tagesansicht */
+.gs{overflow-x:auto}
+.gt{min-width:820px}
+.gr{display:grid;grid-template-columns:175px 1fr;gap:10px;align-items:center;margin:6px 0;padding:4px 0;border-bottom:1px solid rgba(42,58,80,.45)}
+.gn{font-weight:600;font-size:13.5px;line-height:1.25}
+.g-bars{display:flex;flex-direction:column;gap:3px}
+.gl-emp{position:relative;height:30px;border-radius:6px;background:var(--card) repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px calc(100%/6))}
+.gl-ord{position:relative;height:14px;border-radius:4px;background:var(--bg) repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px calc(100%/6));border:1px solid rgba(42,58,80,.7)}
+.gb{position:absolute;top:2px;bottom:2px;border-radius:5px;color:#fff;font-size:11px;font-weight:600;padding:0 6px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;z-index:1}
+.ob{position:absolute;top:1px;bottom:1px;border-radius:3px;font-size:9.5px;font-weight:700;padding:0 5px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;color:#fff;z-index:1}
+.ob.st-ok{background:rgba(46,204,113,.78);color:#062111}
+.ob.st-warn{background:rgba(240,180,41,.85);color:#261a02}
+.ob.st-blue{background:rgba(0,100,200,.85);color:#fff}
+.ob.st-bad{background:rgba(255,107,97,.85);color:#2b0604}
+.gh{position:relative;height:18px;margin-left:185px;font-size:11px;color:var(--mut)}
+.gh span{position:absolute;transform:translateX(-50%)}
+.now{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);z-index:3}
+.fin-mark{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;z-index:2;box-shadow:0 0 4px #000}
+
+/* Auslastungs- & Aufgaben-Rechner (Tab: auslastung) */
+.gauge{
+  position:sticky;top:52px;z-index:25;background:var(--card);border:1px solid var(--line);
+  border-radius:10px;padding:13px 15px;margin-bottom:12px;box-shadow:0 6px 18px rgba(0,0,0,.35);
+}
+.gtop{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.pct{font-family:var(--num);font-size:2rem;font-weight:700;line-height:1}
+.state{font-weight:700}
+.track{position:relative;height:14px;border-radius:5px;background:var(--track);margin:10px 0 6px;overflow:hidden;border:1px solid var(--line)}
+.fill{height:100%;width:0;background:var(--ok);transition:width .25s,background .25s}
+.mark{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.6}
+.gfoot{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
+.gfoot b{color:var(--ink);font-family:var(--num)}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.span2{grid-column:span 2}
+.tv{min-height:38px;display:flex;align-items:center;gap:8px;font-family:var(--num);font-weight:600}
+.fld{position:relative}
+.fld input{padding-right:48px}
+.fld.wide input{padding-right:98px}
+.fld.pre input{padding-left:50px}
+.fld .u,.fld .p{position:absolute;top:50%;transform:translateY(-50%);color:var(--mut);font-size:12.5px;pointer-events:none}
+.fld .u{right:10px}.fld .p{left:10px}
+.fld .us{position:absolute;right:1px;top:1px;bottom:1px;width:54px;min-height:0;height:auto;padding:0 4px;border:0;border-left:1px solid var(--line);border-radius:0 6px 6px 0;background:var(--card);color:var(--ink);font-weight:600}
+
+.ablock{border-left:4px solid var(--acc)}
+.ablock.other-act{border-left-color:var(--warn)}
+.block-head{display:grid;grid-template-columns:1.3fr 1.1fr 1fr 125px auto;gap:8px;align-items:end;margin-bottom:10px}
+.bh2{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-bottom:8px}
+.bh{font-family:var(--num);font-size:12.5px;color:var(--mut);display:grid;gap:2px;margin-bottom:10px}
+.bh .w{color:var(--warn)}
+.mx{margin:0 0 12px;padding:9px 11px;border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:8px;background:var(--bg);display:grid;gap:4px}
+.mx:empty{display:none}
+.mxh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.mxh b{font-family:var(--num);font-size:1.08rem}
+.mxh em{font-style:normal;color:var(--mut);font-size:12.5px}
+.mxd{font-family:var(--num);font-size:12px;color:var(--mut)}
+
+.rowh,.arow{display:grid;grid-template-columns:34px 1.4fr 135px 1.05fr 165px 85px 34px;gap:7px;align-items:center}
+.rowh{font-size:12px;color:var(--mut);margin-bottom:4px}
+.arow{margin-bottom:10px;padding:6px;border-radius:8px;background:rgba(11,18,32,.45)}
+.arow.pinned{border:1px solid rgba(0,100,200,.55);background:rgba(13,42,74,.45)}
+.pin-btn{
+  min-height:34px;padding:0;border:1px solid var(--line);border-radius:6px;
+  background:var(--card);color:var(--mut);cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;
+}
+.pin-btn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.res{font-family:var(--num);text-align:right;font-weight:700;font-size:13.5px}
+.rc{grid-column:2/-1;font-family:var(--num);font-size:12px;color:var(--mut);margin-top:-2px}
+.rc.w{color:var(--warn)}
+.wk{grid-column:2/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}
+.wk select{width:auto;min-height:32px;padding:3px 8px;font-size:13px}
+.wk .fld{width:120px}.wk .fld input{min-height:32px;padding-top:3px;padding-bottom:3px}
+.mn{grid-column:2/-1;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
+.mn input{width:16px;height:16px}
+.btot{display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.tchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 6px 3px 11px;font-size:13px;background:var(--bg)}
+.tchip button{min-height:24px;padding:0 6px;border:0;background:transparent;color:var(--mut);cursor:pointer}
+.tchip button:hover{color:var(--bad)}
+
+/* Ablaufplan */
+.glayout{display:flex;align-items:flex-start;margin:10px 0 6px}
+.glab{flex:0 0 auto;display:block}
+.gwrap{flex:1 1 auto;min-width:0;overflow-x:auto}
+.gl{stroke:var(--line);stroke-width:1}.gt{fill:var(--mut);font-size:10px}
+.g-run{fill:var(--ok);opacity:.65}.g-hand{fill:var(--acc)}.g-service{fill:var(--warn)}.g-wait{fill:var(--bad)}.g-soft{fill:#8e6bbf}.g-fill{fill:#5c85a6}.g-travel{fill:var(--mut);opacity:.6}.g-pause{fill:var(--line)}
+.gbt{fill:#fff;font-size:10px;pointer-events:none}
+.pdet{min-height:2.4em;font-family:var(--num);font-size:12.5px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);margin-bottom:8px}
+.vd{padding:10px 12px;border-radius:8px;border:1px solid var(--line);border-left:4px solid var(--ok);margin:8px 0;font-size:14px;background:var(--bg)}
+.vd.w{border-left-color:var(--warn)}.vd.b{border-left-color:var(--bad)}
+.mt{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}
+.mt th{font-weight:600;text-align:right;color:var(--mut);padding:5px 6px;border-bottom:1px solid var(--line)}
+.mt td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;font-family:var(--num)}
+.mt th:first-child,.mt td:first-child{text-align:left;font-family:inherit}
+
+/* Dezente Fußzeile für Gesamt-Backup */
+.footer-bar{
+  max-width:1160px;margin:18px auto 0;padding:12px 14px;
+  border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;
+  font-size:12.5px;color:var(--mut);
+}
+
+@media(max-width:720px){
+  .lrow{grid-template-columns:110px 1fr}.lsum{grid-column:1/-1;text-align:left}
+  .sr{grid-template-columns:1fr 1fr 1fr 38px}.sr span{display:none}.sr select{grid-column:1/-1}
+  .er{grid-template-columns:1fr 40px}.er select,.er .shifts{grid-column:1/-1}
+  .fr{grid-template-columns:1fr}
+  .time-conv{grid-template-columns:1fr}
+  .block-head{grid-template-columns:1fr 1fr}
+  .block-head .del{grid-column:1/-1}
+  .rowh{display:none}
+  .arow{grid-template-columns:34px 1fr 1fr;padding:8px}
+  .span2{grid-column:auto}
+  .gr{grid-template-columns:130px 1fr}
+  .gh{margin-left:140px}
+}
+</style>
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <div class="topbar-inner">
+    <div class="logo">
+      <svg viewBox="0 0 84 78" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <polygon fill="#0064C8" points="24.9,64.6 0,64.6 24.9,0"/>
+        <polygon fill="#0064C8" points="29.6,64.6 54.5,64.6 54.5,0"/>
+        <polygon fill="#0064C8" points="59.3,64.6 84.2,64.6 84.2,0"/>
+        <path fill="#fff" d="M0.5,38.2c0,8.3 6.8,15 15.1,15 2.6,0 5.4-0.8 7.6-2l0.5-0.3v-6.8l-1.7,1.5c-1.8,1.6-4.2,2.6-6.6,2.6-5.3,0-9.7-4.5-9.7-10s4.4-10.1 9.7-10.1c2.4,0 4.8,0.9 6.5,2.4l1.7,1.5v-6.7l-0.5-0.3c-2.1-1.3-4.7-2-7.4-2C7.3,22.9 0.5,29.6 0.5,38.2z"/>
+        <path fill="#fff" d="M50.1,23.5v18.6c-2.9-3-20.4-21.3-20.4-21.3v31.9h4.5l0.9-2.3V36.7c2.5,2.6 15.7,16.4 19.4,20.3V23.5H50.1z"/>
+        <path fill="#fff" d="M59.7,38.2c0,8.3 6.8,15 15.1,15 2.6,0 5.4-0.8 7.6-2l0.5-0.3v-6.8l-1.7,1.5c-1.8,1.6-4.2,2.6-6.6,2.6-5.3,0-9.7-4.5-9.7-10s4.4-10.1 9.7-10.1c2.4,0 4.8,0.9 6.5,2.4l1.7,1.5v-6.7l-0.5-0.3c-2.1-1.3-4.7-2-7.4-2C66.5,22.9 59.7,29.6 59.7,38.2z"/>
+      </svg>
+      <strong>CNC Mechanik</strong>
+    </div>
+    <span class="cur-view-lbl" id="curViewLbl">Schichtplanung</span>
+    <button type="button" class="menu-toggle" id="menuToggle" aria-expanded="false">☰ Menü</button>
+    <nav class="nav-links" id="navLinks">
+      <button type="button" class="navbtn" data-tool="plan" aria-pressed="true">Schichtplanung</button>
+      <button type="button" class="navbtn" data-tool="auslastung" aria-pressed="false">Auslastung &amp; Aufgaben</button>
+      <button type="button" class="navbtn" data-tool="orders" aria-pressed="false">Aufträge</button>
+      <button type="button" class="navbtn" data-tool="matrix" aria-pressed="false">Qualifikationen</button>
+      <button type="button" class="navbtn" data-tool="day" aria-pressed="false">Tagesansicht</button>
+      <div class="mobile-backup">
+        <span style="font-size:12.5px;color:var(--mut)">Gesamtdatenbank:</span>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn s ghost" data-a="exportAll">↓ Export</button>
+          <button type="button" class="btn s ghost" data-a="importAll">↑ Import</button>
+        </div>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<input type="file" id="importFile" accept=".json,application/json" style="display:none">
+<div class="wrap" id="app">
+  <div class="card" style="border-left:4px solid var(--warn);margin-top:16px">
+    <b>Hinweis: JavaScript ist in dieser Vorschau deaktiviert.</b>
+    <p class="hint" style="margin-top:6px">Wenn du die Datei auf dem iPhone/iPad direkt in der Dateien-App oder Mail-Vorschau geöffnet hast, blockiert Apple aus Sicherheitsgründen alle Buttons und Skripte.</p>
+    <p class="hint"><b>So öffnest du sie richtig:</b> Tippe unten/oben auf das <b>Teilen-Symbol (↑)</b> und wähle <b>„In Safari öffnen“</b> (oder auf dem PC/Mac Doppelklick im Browser).</p>
+  </div>
+</div>
+
+<footer class="footer-bar">
+  <span>Alle Ansichten sind live miteinander gekoppelt · Speicherung lokal im Browser</span>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span id="globalStatus" style="color:var(--ok)"></span>
+    <button type="button" class="btn s ghost" data-a="exportAll" title="Komplette Datenbank sichern">↓ Gesamt-Export</button>
+    <button type="button" class="btn s ghost" data-a="importAll" title="Komplette Datenbank laden">↑ Gesamt-Import</button>
+  </div>
+</footer>
+
+<script>
+/* ============================================================
+   CNC Mechanik – Gekoppelte Schichtplanung, Aufträge & Auslastung
+   ============================================================ */
+const STORAGE_KEY = "cnc_mechanik_suite_v2";
+const OTHER_ACTIVITY = "__SONSTIGE__";
+
+const M = [
+  "CTX beta 800 - 1","CTX beta 800 - 2",
+  "HQR - 1","HQR - 2","HQR - 3",
+  "Multiplex 6200",
+  "NEXUS 200 M","NEXUS 350 M","NEXUS 900 M",
+  "INTEGREX - 1","INTEGREX - 2",
+  "CLX450 TC - 1","CLX450 TC - 2"
+];
+
+// 900, INTEGREX, 350er, 200er standardmäßig Manuell; alle anderen Robotisiert
+const DEFAULT_MANUAL_MACHINES = new Set([
+  "NEXUS 200 M", "NEXUS 350 M", "NEXUS 900 M", "INTEGREX - 1", "INTEGREX - 2"
+]);
+const defaultModeFor = mIdx => DEFAULT_MANUAL_MACHINES.has(M[mIdx]) ? "hand" : "robot";
+
+const SH = [["Nacht",-220,260],["Früh",260,740],["Normal 6–18",360,1080],["Spät",740,1220]];
+const WS=-220, WE=1220, WL=WE-WS;
+const DN=["Mo","Di","Mi","Do","Fr","Sa","So"];
+const SHIFT_NAMES = ["Nacht","Früh","Normal","Spät"];
+const STA = ["Läuft","Rüsten","Störung"];
+const MODES = [["teil","pro Teil"],["int","alle N Teile"],["fix","pro Schicht"]];
+const SHIFTS_DEF = {
+  frueh:["Frühschicht","04:20","12:30"],
+  spaet:["Spätschicht","12:20","20:30"],
+  nacht:["Nachtschicht","20:20","04:30"],
+  normal:["Normalschicht","06:00","18:00"]
+};
+const VIEW_TITLES = {
+  plan: "Schichtplanung",
+  auslastung: "Auslastung & Aufgaben",
+  orders: "Aufträge",
+  matrix: "Qualifikationen",
+  day: "Tagesansicht"
+};
+
+/* Hilfsfunktionen */
+const esc = s => String(s??"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const clean = v => String(v??"").replace(/['’\s]/g,"");
+const num = v => { const x = parseFloat(clean(v).replace(",",".")); return isFinite(x) ? x : 0; };
+const numI = v => { const c = clean(v); return /^\d{1,3}(\.\d{3})+$/.test(c) ? num(c.replace(/\./g,"")) : num(c); };
+const okNum = v => /^[\d.,]*$/.test(clean(v));
+const fm = (n, d=1) => Number(n||0).toLocaleString("de-DE",{maximumFractionDigits:d});
+const fm2 = v => String(Math.round((v||0)*100)/100).replace(".",",");
+const clone = x => x == null ? {} : JSON.parse(JSON.stringify(x));
+
+const dt = o => { const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+o); return d; };
+const kd = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const pd = k => new Date(k+"T12:00:00");
+const add = (k,n) => { const d=pd(k); d.setDate(d.getDate()+n); return kd(d); };
+const wi = k => (pd(k).getDay()+6)%7;
+const isW = k => wi(k)<5;
+const mon = o => { const d=dt(0); d.setDate(d.getDate()-((d.getDay()+6)%7)+7*o); return d; };
+const wdays = o => [...Array(7)].map((_,i)=>{ const d=mon(o); d.setDate(d.getDate()+i); return kd(d); });
+const kw = k => { const d=pd(k); d.setDate(d.getDate()+3-((d.getDay()+6)%7)); const y=new Date(d.getFullYear(),0,4); return 1+Math.round(((d-y)/864e5-3+((y.getDay()+6)%7))/7); };
+const tm = x => { x=((Math.round(x)%1440)+1440)%1440; return String(Math.floor(x/60)).padStart(2,"0")+":"+String(x%60).padStart(2,"0"); };
+const pt = v => { const [h,m]=(v||"00:00").split(":").map(Number); return (h||0)*60+(m||0); };
+const nz = v => v>=WE ? v-1440 : v;
+const lab = d => d.toLocaleDateString("de-DE",{weekday:"long",day:"numeric",month:"long"});
+const sd = k => pd(k).getDate()+"."+(pd(k).getMonth()+1)+".";
+const wd = k => pd(k).toLocaleDateString("de-DE",{weekday:"long"});
+const hm = x => { x=Math.max(0,Math.round(x)); return Math.floor(x/60)+" h "+String(x%60).padStart(2,"0")+" min"; };
+const fdt = ms => { const d=new Date(ms); return d.toLocaleDateString("de-DE",{weekday:"short",day:"numeric",month:"numeric"})+" "+d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}); };
+const at = (k,min) => { const [y,mo,dd]=k.split("-").map(Number); return new Date(y,mo-1,dd,0,min).getTime(); };
+
+/* Min & Sec <-> Dezimalminuten Umrechner */
+function decToMinSec(dec) {
+  const val = Math.max(0, num(dec));
+  const totalSec = Math.round(val * 60);
+  return { m: Math.floor(totalSec / 60), s: totalSec % 60 };
+}
+function minSecToDec(m, s) {
+  const dec = Math.max(0, num(m)) + Math.max(0, num(s)) / 60;
+  return dec > 0 ? String(Math.round(dec * 1000) / 1000).replace(".", ",") : "";
+}
+
+/* Standard-Datenmodell */
+const newRow = (pinned=false) => ({task:"", min:"", unit:"min", mode:"teil", n:"", ml:null, pinned});
+const newBlock = (mName="") => {
+  const mIdx = M.indexOf(mName);
+  const art = mIdx >= 0 ? defaultModeFor(mIdx) : "robot";
+  return {
+    name: mName, customAct: "", teil: "", wz: "", art, wg: "", zyk: "", zu: "min",
+    lt: "", lu: "h", mlt: "", mu: "h", ms: "", stk: "",
+    rows: [newRow(false)],
+    syncedArtNr: "", syncedOrder: "", syncedHash: "", needsUpdate: false
+  };
+};
+
+let st = {
+  v: 6,
+  emp: [
+    {name:"Mitarbeiter 1", role:"Bediener", shifts:["Früh"], machines:{}},
+    {name:"Mitarbeiter 2", role:"Bediener", shifts:["Spät"], machines:{}},
+    {name:"Mitarbeiter 3", role:"Einrichter", shifts:["Früh","Normal"], machines:{}},
+    {name:"Mitarbeiter 4", role:"Bediener", shifts:["Nacht"], machines:{}},
+    {name:"Mitarbeiter 5", role:"Einrichter", shifts:["Spät"], machines:{}},
+    {name:"Mitarbeiter 6", role:"Bediener", shifts:["Normal"], machines:{}}
+  ],
+  vz: 10,
+  days: {},
+  orders: {},        // { [mIdx]: { status, total, good, mpp, scrap, setup, vz, artNr, order, note, finishAt, nextSame, nextOrder, nextArtNr, nextTotal, nextMpp, nextSetup } }
+  articleProfiles: {}, // { [artNr]: { mName, wz, art, zyk, zu, wg, rows } }
+  machinePinned: {},   // { [mName]: [ { task, min, unit, mode, n, ml, wk, fg, pinned:true } ] }
+  auslastung: {
+    shift: {datum:kd(dt(0)), ma:"", typ:"frueh", von:"04:20", bis:"12:30", pause:30, puffer:10},
+    tasks: [
+      "Teile kontrollieren","Messen","Abblasen und reinigen","Maschine bestücken",
+      "Werkzeug wechseln","Sauberkeit und Ordnung","Teil einlegen und starten",
+      "Teile abräumen","Teile waschen","Späne entfernen","Lasern","Programmieren","Werkzeug rüsten"
+    ],
+    teile: [],
+    blocks: [newBlock()]
+  }
+};
+
+// Migration & Laden (abgesichert gegen ältere oder unvollständige Speicherstände)
+try {
+  const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("schicht_cnc_v1");
+  if (raw) {
+    const loaded = JSON.parse(raw);
+    if (loaded && typeof loaded === "object") {
+      if (Array.isArray(loaded.emp)) {
+        if (typeof loaded.emp[0] === "string") {
+          loaded.emp = loaded.emp.map(n => ({name:n, role:"Bediener", shifts:["Früh","Spät","Normal","Nacht"], machines:{}}));
+        }
+        st.emp = loaded.emp;
+      }
+      if (loaded.vz != null) st.vz = loaded.vz;
+      if (loaded.days && typeof loaded.days === "object") st.days = loaded.days;
+      if (loaded.orders && typeof loaded.orders === "object") st.orders = loaded.orders;
+      if (loaded.articleProfiles && typeof loaded.articleProfiles === "object") st.articleProfiles = loaded.articleProfiles;
+      if (loaded.machinePinned && typeof loaded.machinePinned === "object") st.machinePinned = loaded.machinePinned;
+      if (loaded.auslastung && typeof loaded.auslastung === "object") {
+        st.auslastung.shift = Object.assign(st.auslastung.shift, loaded.auslastung.shift || {});
+        if (Array.isArray(loaded.auslastung.tasks)) st.auslastung.tasks = loaded.auslastung.tasks;
+        if (Array.isArray(loaded.auslastung.teile)) st.auslastung.teile = loaded.auslastung.teile;
+        if (Array.isArray(loaded.auslastung.blocks) && loaded.auslastung.blocks.length) {
+          st.auslastung.blocks = loaded.auslastung.blocks.map(b => Object.assign(newBlock(), b, {
+            rows: Array.isArray(b.rows) && b.rows.length ? b.rows : [newRow(false)]
+          }));
+        }
+      }
+    }
+  }
+} catch(e){ console.warn("Speicherstand konnte nicht geladen werden:", e); }
+if (!Array.isArray(st.emp)) st.emp = [];
+st.emp.forEach(e => { if (!e.machines) e.machines = {}; if (!Array.isArray(e.shifts)) e.shifts = ["Früh"]; });
+
+const save = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(st)); } catch(e){} };
+
+/* ============================================================
+   AUFTRÄGE & LAUFZEIT-BERECHNUNG
+   ============================================================ */
+const ordGet = m => st.orders[m] || null;
+const ordSet = (m, o) => { if (o === null) delete st.orders[m]; else st.orders[m] = o; };
+const vzOf = d => d && d.vz !== "" && d.vz != null ? num(d.vz) : st.vz;
+const runMin = (d, status) => Math.max(0, num(d.total) - num(d.good) - num(d.scrap)) * num(d.mpp) * (1 + vzOf(d)/100) + (status === STA[1] ? num(d.setup)*60 : 0);
+const finOf = d => d ? (d.finishAt || Date.now() + runMin(d, d.status)*60000) : 0;
+const overlap = (m, a, b) => { const d = ordGet(m); if (!d) return 0; const s = Math.max(Date.now(), a), e = Math.min(finOf(d), b); return Math.max(0, e - s)/36e5; };
+const need = (k, m) => overlap(m, at(k, WS), at(k, WE));
+const stCls = m => {
+  const d = ordGet(m); if (!d) return "st-none";
+  const remain = Math.max(0, Math.round((finOf(d) - Date.now())/60000));
+  return d.status === STA[2] ? "st-bad" : d.status === STA[1] ? "st-blue" : remain < 1440 ? "st-warn" : "st-ok";
+};
+
+/* ============================================================
+   AUSLASTUNGS-RECHENKERN (Einzel-Aufgaben & Pinned-Tasks)
+   ============================================================ */
+const cloneRow = r => ({task:r.task||"", min:r.min??"", unit:r.unit||"min", mode:r.mode||"teil", n:r.n??"", ml:r.ml??null, wk:r.wk||null, fg:r.fg||"", pinned:!!r.pinned});
+const shiftTimes = () => { const x = SHIFTS_DEF[st.auslastung.shift.typ] || SHIFTS_DEF.frueh; return [x[0], st.auslastung.shift.von||"04:20", st.auslastung.shift.bis||"12:30"]; };
+const durMin = (a, b) => { const p = s => { const [h,m] = (s||"00:00").split(":").map(Number); return (h||0)*60+(m||0); }; let d = p(b)-p(a); if (d<0) d+=1440; return d; };
+const shiftDur = () => { const s = shiftTimes(); return durMin(s[1], s[2]); };
+const availMin = () => {
+  const dur = shiftDur();
+  return Math.max(0, (dur - Math.max(0, num(st.auslastung.shift.pause))) * (1 - Math.min(100, Math.max(0, num(st.auslastung.shift.puffer)))/100));
+};
+const zykMin = b => Math.max(0, num(b.zyk)) / (b.zu === "s" ? 60 : 1);
+const ltMin = b => clean(b.lt) !== "" ? Math.max(0, num(b.lt)) * (b.lu === "min" ? 1 : 60) : shiftDur();
+const mltMin = b => clean(b.mlt) !== "" ? Math.max(0, num(b.mlt)) * (b.mu === "min" ? 1 : 60) : (numI(b.ms) > 0 ? numI(b.ms) * zykMin(b) : 0);
+const autoStk = b => zykMin(b) > 0 ? Math.floor(ltMin(b) / zykMin(b) + 1e-9) : 0;
+const autoMs = b => zykMin(b) > 0 ? Math.floor(mltMin(b) / zykMin(b) + 1e-9) : 0;
+const effStk = b => numI(b.stk) > 0 ? numI(b.stk) : autoStk(b);
+const effMs = b => b.art !== "robot" ? 0 : (numI(b.ms) > 0 ? numI(b.ms) : autoMs(b));
+const effML = (r, b) => r.ml == null ? b.art === "robot" : !!r.ml;
+const inclMs = (r, b) => effML(r, b) && (r.mode === "teil" || r.mode === "int") && effMs(b) > 0;
+const defaultWk = r => {
+  const nm = (r.task||"").toLowerCase();
+  if (r.mode === "teil") return /einleg|bestück|aufspann|entnehm|start/.test(nm) ? "haupt" : "neben";
+  if (r.mode === "int") return /werkzeug|späne|spaene|bestück|rohmaterial|behälter|behaelter/.test(nm) ? "hart" : "weich";
+  return "neben";
+};
+const effWk = r => {
+  const ok = r.mode === "teil" ? ["haupt","neben"] : r.mode === "int" ? ["hart","weich"] : ["neben"];
+  return ok.includes(r.wk) ? r.wk : defaultWk(r);
+};
+
+function rowMin(r, b) {
+  const t = Math.max(0, num(r.min)) / (r.unit === "s" ? 60 : 1);
+  const n = Math.max(0, numI(r.n));
+  const isOther = b.name === OTHER_ACTIVITY;
+  if (isOther) {
+    if (r.mode === "fix") return t * (n > 0 ? n : 1);
+    if (r.mode === "int") return n >= 1 ? t * Math.max(0, numI(b.stk)) / n : 0;
+    return t * Math.max(1, numI(b.stk));
+  }
+  const base = Math.max(0, effStk(b)) + (inclMs(r, b) ? effMs(b) : 0);
+  if (r.mode === "teil") return t * base;
+  if (r.mode === "int") return n >= 1 ? t * base / n : 0;
+  return t * n;
+}
+const blockTime = b => b.rows.reduce((s, r) => s + rowMin(r, b), 0);
+
+/* Pinned Standard-Aufgaben pro Maschine synchronisieren */
+function savePinnedForMachine(b) {
+  if (!b.name || b.name === OTHER_ACTIVITY) return;
+  const pinned = b.rows.filter(r => r.pinned && r.task).map(r => cloneRow({...r, pinned:true}));
+  if (pinned.length) st.machinePinned[b.name] = pinned;
+  else delete st.machinePinned[b.name];
+}
+
+function applyPinnedToBlock(b) {
+  if (!b.name || b.name === OTHER_ACTIVITY) return;
+  const pinnedList = st.machinePinned[b.name] || [];
+  if (!pinnedList.length) return;
+  // Entferne leere Dummy-Zeilen wenn Pinned-Aufgaben eingefügt werden
+  if (b.rows.every(r => !r.task)) b.rows = [];
+  pinnedList.forEach(p => {
+    const existing = b.rows.find(r => r.task === p.task);
+    if (existing) {
+      existing.pinned = true;
+    } else {
+      b.rows.unshift(cloneRow({...p, pinned:true}));
+    }
+  });
+  if (!b.rows.length) b.rows.push(newRow(false));
+}
+
+/* Artikelprofil speichern & laden (Kopplung über Artikelnummer) */
+function saveArticleProfile(b) {
+  const art = (b.teil || "").trim();
+  if (!art || b.name === OTHER_ACTIVITY) return;
+  const nonPinnedRows = b.rows.filter(r => r.task && !r.pinned).map(cloneRow);
+  st.articleProfiles[art] = {
+    mName: b.name,
+    wz: b.wz || "",
+    art: b.art,
+    zyk: b.zyk,
+    zu: b.zu,
+    wg: b.wg,
+    rows: nonPinnedRows
+  };
+}
+
+function loadArticleProfileIntoBlock(b, artNr) {
+  const art = (artNr || "").trim();
+  const prof = st.articleProfiles[art];
+  if (!prof) return false;
+  if (prof.wz) b.wz = prof.wz;
+  if (prof.art) b.art = prof.art;
+  if (prof.zyk) { b.zyk = prof.zyk; b.zu = prof.zu || "min"; }
+  if (prof.wg) b.wg = prof.wg;
+  // Behalte fixierte Maschinenaufgaben und ergänze Artikel-Aufgaben
+  const currentPinned = b.rows.filter(r => r.pinned && r.task);
+  const articleRows = (prof.rows || []).map(r => cloneRow({...r, pinned:false}));
+  b.rows = [...currentPinned, ...articleRows];
+  if (!b.rows.length) b.rows.push(newRow(false));
+  return true;
+}
+
+/* Live-Kopplung: Aufträge <-> Auslastung & Aufgaben <-> Schichtplanung */
+function computeBlockHash(b) {
+  return JSON.stringify({
+    name: b.name, teil: b.teil, art: b.art, zyk: b.zyk, zu: b.zu,
+    rows: b.rows.map(r => ({t:r.task, m:r.min, u:r.unit, md:r.mode, n:r.n, ml:r.ml, p:r.pinned}))
+  });
+}
+
+function getMachineTaskSummary(mIdx, segHours = 8) {
+  const mName = M[mIdx];
+  const ord = ordGet(mIdx);
+  const blk = st.auslastung.blocks.find(b => b.name === mName);
+  const pinnedCount = (st.machinePinned[mName] || []).length;
+
+  let needsUpdate = false;
+  let updateReason = "";
+
+  if (ord && ord.artNr) {
+    if (!blk) {
+      needsUpdate = true;
+      updateReason = `Artikel ${ord.artNr} hat noch keine Aufgaben in „Auslastung“`;
+    } else if ((blk.teil || "").trim() !== ord.artNr.trim()) {
+      needsUpdate = true;
+      updateReason = `Artikelwechsel (${blk.teil || "leer"} → ${ord.artNr})`;
+    } else if (blk.needsUpdate) {
+      needsUpdate = true;
+      updateReason = "Aufgaben wurden geändert";
+    }
+  } else if (blk && blk.needsUpdate) {
+    needsUpdate = true;
+    updateReason = "Aufgaben wurden geändert";
+  }
+
+  // Berechne Minutenaufwand für diese Maschine in einem Schichtsegment (segHours)
+  let totalMinInShift = 0;
+  let taskCount = 0;
+  let hasSetupTask = false;
+
+  if (blk) {
+    taskCount = blk.rows.filter(r => r.task).length;
+    hasSetupTask = blk.rows.some(r => /rüst|werkzeug/i.test(r.task || ""));
+    const fullShift = Math.max(1, shiftDur());
+    const scale = (segHours * 60) / fullShift;
+    totalMinInShift = blockTime(blk) * scale;
+  } else if (pinnedCount > 0) {
+    // Fallback auf fixierte Maschinenaufgaben
+    const dummy = newBlock(mName);
+    applyPinnedToBlock(dummy);
+    taskCount = dummy.rows.filter(r => r.task).length;
+    const fullShift = Math.max(1, shiftDur());
+    const scale = (segHours * 60) / fullShift;
+    totalMinInShift = blockTime(dummy) * scale;
+  }
+
+  return {
+    blk, ord, taskCount, pinnedCount, totalMinInShift, needsUpdate, updateReason, hasSetupTask
+  };
+}
+
+function hasAnySyncWarnings() {
+  for (let i = 0; i < M.length; i++) {
+    if (getMachineTaskSummary(i).needsUpdate) return true;
+  }
+  return false;
+}
+
+/* Synchronisiert einen Auftrag auf Maschine mIdx mit dem Auslastungs-Block */
+function syncMachineFromOrder(mIdx) {
+  const mName = M[mIdx];
+  const ord = ordGet(mIdx);
+  let blk = st.auslastung.blocks.find(b => b.name === mName);
+
+  if (!blk) {
+    // Falls ein einzelner leerer Block existiert, diesen nutzen
+    if (st.auslastung.blocks.length === 1 && !st.auslastung.blocks[0].name && !st.auslastung.blocks[0].rows.some(r => r.task)) {
+      blk = st.auslastung.blocks[0];
+      blk.name = mName;
+      blk.art = defaultModeFor(mIdx);
+    } else {
+      blk = newBlock(mName);
+      st.auslastung.blocks.push(blk);
+    }
+    applyPinnedToBlock(blk);
+  }
+
+  if (ord) {
+    const newArt = (ord.artNr || "").trim();
+    const oldArt = (blk.teil || "").trim();
+    if (newArt && newArt !== oldArt) {
+      blk.teil = newArt;
+      loadArticleProfileIntoBlock(blk, newArt);
+      applyPinnedToBlock(blk);
+    }
+    if (ord.mpp > 0) {
+      blk.zyk = String(ord.mpp).replace(".", ",");
+      blk.zu = "min";
+    }
+    blk.syncedArtNr = newArt;
+    blk.syncedOrder = ord.order || "";
+  }
+  blk.needsUpdate = false;
+  blk.syncedHash = computeBlockHash(blk);
+  save();
+}
+
+/* ============================================================
+   SCHICHTPLANUNG & QUALIFIKATIONEN
+   ============================================================ */
+const G = k => { const d = st.days[k] || {}; return {job: d.job || {}, seg: Array.isArray(d.seg) ? d.seg : []}; };
+const D = k => st.days[k] || (st.days[k] = {job:{}, seg:[], e:0});
+const defJ = m => ({art: defaultModeFor(m), rue: 0});
+const Jg = (k, m) => {
+  const base = defJ(m);
+  const savedJ = G(k).job[m];
+  const blk = st.auslastung.blocks.find(b => b.name === M[m]);
+  return {
+    art: savedJ?.art || (blk?.art) || base.art,
+    rue: savedJ?.rue !== undefined ? savedJ.rue : base.rue
+  };
+};
+const J = (k, m) => { const d = D(k); return d.job[m] || (d.job[m] = Jg(k, m)); };
+const hrs = s => (s.t - s.f) / 60;
+
+const col = name => {
+  const i = st.emp.findIndex(e => e.name === name);
+  return i < 0 ? "#5a6a7a" : `hsl(${(i*67+210)%360} 55% 42%)`;
+};
+
+function canDo(emp, machineIdx, needsRue) {
+  const can = emp.machines[machineIdx] !== false;
+  if (!can) return false;
+  if (needsRue) return emp.role === "Einrichter";
+  return true;
+}
+
+function matchingEmps(machineIdx, shiftIdx, needsRue) {
+  const shiftName = SHIFT_NAMES[shiftIdx];
+  return st.emp.filter(e => {
+    if (!canDo(e, machineIdx, needsRue)) return false;
+    if (!e.shifts || !e.shifts.length) return true;
+    return e.shifts.includes(shiftName);
+  });
+}
+
+let cur = { tool:"plan", w:0, i:0, msg:"", edit:null, planZoom:2, lastPlan:null };
+(() => {
+  const n = new Date(), nm = n.getHours()*60 + n.getMinutes();
+  const pk = kd(nm >= WE ? dt(1) : dt(0));
+  const diff = Math.round((pd(pk) - pd(wdays(0)[0])) / 864e5);
+  cur.w = Math.floor(diff/7); cur.i = ((diff%7)+7)%7;
+})();
+const sel = () => wdays(cur.w)[cur.i];
+
+const srcOf = k => {
+  let p = k;
+  for (let i = 0; i < 7; i++) { p = add(p, -1); if (isW(p) && st.days[p]?.seg?.length) return p; }
+  return null;
+};
+
+function autoFill() {
+  const end = wdays(cur.w)[6]; let ch = false;
+  for (let k = kd(dt(0)); k <= end; k = add(k, 1)) {
+    if (!isW(k)) continue;
+    const d = st.days[k]; if (d && d.e) continue;
+    const s = srcOf(k); if (!s) continue;
+    const S = G(s);
+    if (d && d.src === s && JSON.stringify([d.job||{}, d.seg||[]]) === JSON.stringify([S.job, S.seg])) continue;
+    st.days[k] = {job:clone(S.job), seg:JSON.parse(JSON.stringify(S.seg)), e:0, src:s}; ch = true;
+  }
+  if (ch) save();
+}
+
+function weekNav() {
+  const ds = wdays(cur.w);
+  return `<div class="wnv">
+    <button type="button" class="btn" data-wn="-1">‹</button>
+    <div class="wl"><b>Woche ${kw(ds[0])}</b><small>${sd(ds[0])} – ${sd(ds[6])}</small></div>
+    <button type="button" class="btn" data-wn="1">›</button>
+    <button type="button" class="btn" data-wn="0">Heute</button>
+  </div>`;
+}
+function strip() {
+  return `<div class="days">${wdays(cur.w).map((k, i) => `
+    <button type="button" class="chip${i>4?" we":""}" data-i="${i}" aria-pressed="${i==cur.i}">${DN[i]}<small>${sd(k)}</small></button>`).join("")}</div>`;
+}
+
+/* ============================================================
+   ANSICHT 1: SCHICHTPLANUNG
+   ============================================================ */
+function planView() {
+  autoFill();
+  const k = sel(), d = G(k), ds = d.seg;
+  const availShiftMin = availMin();
+
+  // Sync-Warnung falls Artikel/Aufgaben noch nicht aktualisiert wurden
+  const syncWarnings = [];
+  M.forEach((n, m) => {
+    const info = getMachineTaskSummary(m, 8);
+    if (info.needsUpdate) syncWarnings.push({m, name:n, reason:info.updateReason});
+  });
+
+  const bannerHtml = syncWarnings.length ? `
+    <div class="sync-banner">
+      <div>
+        <b>⚠ Aktualisierung erforderlich:</b>
+        ${syncWarnings.map(w => `${esc(w.name)} (${esc(w.reason)})`).join(" · ")}
+      </div>
+      <button type="button" class="btn s primary" data-a="syncAll">Alle jetzt aktualisieren</button>
+    </div>` : "";
+
+  // Auslastungsbalken pro Mitarbeiter (aus gekoppelten Maschinen-Aufgaben)
+  const load = st.emp.map(e => {
+    const sg = ds.filter(s => s.emp === e.name);
+    const h = sg.reduce((a, s) => a + hrs(s), 0);
+    const ms = new Set(sg.map(s => s.m)).size;
+
+    // Berechne reale Arbeitsminuten aus den gekoppelten Aufgaben der zugewiesenen Maschinen
+    let workMin = 0;
+    sg.forEach(s => {
+      const info = getMachineTaskSummary(s.m, hrs(s));
+      const j = Jg(k, s.m);
+      // Wenn gerüstet wird, Rüstzeit/Aufwand berücksichtigen; sonst Aufgabenzeit
+      let mWork = info.totalMinInShift;
+      if (mWork <= 0) {
+        // Fallback falls noch keine Aufgaben eingetragen sind: manuell 120 min, robotisiert 45 min pro 8h
+        mWork = (j.art === "hand" ? 120 : 45) * (hrs(s) / 8);
+      }
+      if (j.rue) mWork += 45 * (hrs(s) / 8);
+      workMin += mWork;
+    });
+
+    const pct = availShiftMin > 0 ? (workMin / availShiftMin) * 100 : 0;
+    const c = pct > 100 ? "bd" : pct > 90 ? "wn" : "ok";
+    const statusTxt = ms === 0 ? "Frei" : pct > 100 ? "Überlastet!" : pct > 90 ? "Knapp" : "Machbar";
+
+    return `<div class="lrow">
+      <div class="lname">${esc(e.name)}<small class="rl">${esc(e.role)} · ${(e.shifts||[]).join(", ")||"—"}</small></div>
+      <div class="bar">
+        <span style="width:${Math.min(100, pct)}%;background:var(--${c === "bd" ? "bad" : c === "wn" ? "warn" : "ok"})"></span>
+        <div class="mark90" title="90 % Grenze"></div>
+      </div>
+      <div class="lsum ${c}">${ms} M · ${Math.round(pct)} % (${Math.round(workMin)}/${Math.round(availShiftMin)}m) · ${statusTxt}</div>
+    </div>`;
+  }).join("");
+
+  const cards = M.map((n, m) => {
+    const j = Jg(k, m);
+    const sg = ds.map((s, i) => [s, i]).filter(([s]) => s.m === m);
+    const h = sg.reduce((a, [s]) => a + hrs(s), 0);
+    const un = sg.some(([s]) => !s.emp);
+    const ord = ordGet(m);
+    const info = getMachineTaskSummary(m, 8);
+
+    let ordHtml = "";
+    if (ord) {
+      const fin = finOf(ord), remain = Math.max(0, Math.round((fin - Date.now())/60000));
+      const nd = need(k, m), gap = nd - h, c = nd <= 0 ? "" : gap > .05 ? "bd" : "ok";
+      const nextInfo = ord.nextSame === "same"
+        ? `<span class="badge ok" style="margin-left:6px">Folgeauftrag: Gleicher Artikel (kein Rüsten)</span>`
+        : ord.nextSame === "new"
+          ? `<span class="badge warn" style="margin-left:6px">Folgeauftrag: Neuer Artikel (${esc(ord.nextArtNr||"Umrüsten")})</span>`
+          : "";
+      ordHtml = `<div class="ol">
+        <b>${esc(ord.order ? "Auftrag " + ord.order : "Auftrag")}</b>${ord.artNr ? " · Art. <b>" + esc(ord.artNr) + "</b>" : ""}${nextInfo}<br>
+        <span class="hint">Rest ${hm(remain)} · fertig ${fdt(fin)} · ${esc(ord.status||STA[0])}</span><br>
+        <span class="${c}"><b>Bedarf ${fm(nd)} h · geplant ${fm(h)} h${gap > .05 ? " · fehlen " + fm(gap) + " h" : ""}</b></span>
+      </div>`;
+    }
+
+    const segRows = sg.map(([s, i]) => {
+      const needsRue = !!Jg(k, s.m).rue;
+      let bestShift = 1;
+      if (s.f < 0) bestShift = 0;
+      else if (s.f < 360) bestShift = 1;
+      else if (s.f < 740) bestShift = 2;
+      else bestShift = 3;
+      const matched = matchingEmps(m, bestShift, needsRue);
+      const others = st.emp.filter(e => !matched.includes(e));
+      return `<div class="sr" data-si="${i}">
+        <select data-sf="emp">
+          <option value="">Nicht zugeteilt</option>
+          <optgroup label="Passend (Quali + Schicht)">
+            ${matched.map(e => `<option value="${esc(e.name)}"${e.name===s.emp?" selected":""}>${esc(e.name)} · ${esc(e.role)}</option>`).join("")}
+          </optgroup>
+          ${others.length ? `<optgroup label="Andere (manuell)">
+            ${others.map(e => `<option value="${esc(e.name)}"${e.name===s.emp?" selected":""}>${esc(e.name)} · ${esc(e.role)}</option>`).join("")}
+          </optgroup>` : ""}
+        </select>
+        <input type="time" data-sf="f" value="${tm(s.f)}">
+        <span>bis</span>
+        <input type="time" data-sf="t" value="${tm(s.t)}">
+        <button type="button" class="x" data-a="del" title="Schicht entfernen">✕</button>
+      </div>`;
+    }).join("");
+
+    return `<div class="m ${stCls(m)}${un?" u":""}" data-m="${m}">
+      <div class="mh">
+        <div class="mn">
+          ${esc(n)}
+          <small>${fm(h)} h geplant${un?" · ohne Mitarbeiter":""}</small>
+          ${info.needsUpdate ? `<span class="badge warn" style="margin-left:6px">⚠ Aktualisieren (${esc(info.updateReason)})</span>` : ""}
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          ${info.needsUpdate ? `<button type="button" class="btn s primary" data-a="syncOne" data-m="${m}">Aktualisieren</button>` : ""}
+          <button type="button" class="btn s ghost" data-a="openAusl" data-m="${m}">Aufgaben (${info.taskCount})</button>
+          <button type="button" class="btn s" data-a="editOrd" data-m="${m}">Auftrag</button>
+        </div>
+      </div>
+      ${ordHtml}
+      <div class="md">
+        <div>
+          <label>Betriebsart</label>
+          <select data-j="art">
+            <option value="hand"${j.art==="hand"?" selected":""}>Manuell</option>
+            <option value="robot"${j.art==="robot"?" selected":""}>Robotisiert</option>
+          </select>
+        </div>
+        <div style="padding-bottom:6px">
+          <label style="display:flex;align-items:center;gap:7px;color:var(--ink);cursor:pointer;font-weight:600">
+            <input type="checkbox" data-j="rue"${j.rue?" checked":""} style="width:18px;height:18px;accent-color:var(--acc)"> Rüsten erforderlich
+          </label>
+        </div>
+        <div style="text-align:right;font-size:13px;color:var(--mut);padding-bottom:6px">
+          Aufgabenzeit / 8h: <b style="color:var(--ink);font-family:var(--num)">${Math.round(info.totalMinInShift)} min</b>
+          ${info.pinnedCount ? `<br><span style="font-size:11.5px;color:#7eb8f0">📌 ${info.pinnedCount} fixierte Standard-Aufgabe(n)</span>` : ""}
+        </div>
+      </div>
+      ${segRows}
+      <div class="add">
+        ${SH.map((p, x) => `<button type="button" class="btn s" data-a="add" data-m="${m}" data-p="${x}">+ ${p[0]}</button>`).join("")}
+        <button type="button" class="btn s" data-a="add" data-m="${m}" data-p="-1">+ Eigene Zeit</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  return `${weekNav()}${strip()}
+    <h2>${lab(pd(k))}</h2>
+    <p class="hint">Planungstag beginnt am Vorabend (${esc(wd(add(k,-1)))}) um 20:20 mit der Nachtschicht. Die Auslastungsbalken berechnen sich live aus den hinterlegten Aufgaben und Zeiten.</p>
+    ${bannerHtml}
+    <div class="tools">
+      <button type="button" class="btn" data-a="copy">Vom letzten Arbeitstag übernehmen</button>
+      <button type="button" class="btn ghost" data-a="clear">Tag leeren</button>
+      <span class="hint">${esc(cur.msg)}</span>
+    </div>
+    <div class="card">${load || "<p class='hint'>Keine Mitarbeiter</p>"}</div>
+    <p class="hint">Nutzbare Schichtzeit: <b>${Math.round(availShiftMin)} min</b> (abzüglich ${st.auslastung.shift.pause} min Pause &amp; ${st.auslastung.shift.puffer} % Puffer). Markierung bei 90 %.</p>
+    <h2>Maschinen</h2>
+    <div class="leg">
+      <span><i style="background:var(--ok)"></i>Läuft &gt;24h</span>
+      <span><i style="background:var(--warn)"></i>Läuft &lt;24h</span>
+      <span><i style="background:var(--acc)"></i>Rüsten</span>
+      <span><i style="background:var(--bad)"></i>Störung</span>
+      <span><i style="background:var(--line)"></i>Kein Auftrag</span>
+    </div>
+    ${cards}`;
+}
+
+/* ============================================================
+   ANSICHT 2: AUSLASTUNG & AUFGABEN (mit Pinning & Sonstiger Tätigkeit)
+   ============================================================ */
+function auslastungView() {
+  const A = st.auslastung;
+  const dur = shiftDur();
+  const avail = availMin();
+  const totalNeed = A.blocks.reduce((s, b) => s + blockTime(b), 0);
+  const pct = avail > 0 ? (totalNeed / avail) * 100 : 0;
+  const cls = pct > 100 ? "bad" : pct > 90 ? "warn" : "ok";
+  const txt = pct > 100 ? "Überlastet" : pct > 90 ? "Knapp" : "Machbar";
+  const diff = avail - totalNeed;
+
+  const blocksHtml = A.blocks.map((b, bi) => {
+    const isOther = b.name === OTHER_ACTIVITY;
+    const bs = blockTime(b);
+    const zk = zykMin(b), as = autoStk(b), given = numI(b.stk);
+
+    // Hinweise zum Block
+    const hints = [];
+    if (!isOther) {
+      if (zk > 0) {
+        if (given > 0 && as > 0 && as !== given) hints.push(`Eingetragene Stückzahl gilt (Laufzeit ÷ Zykluszeit ergäbe ${as} Stk)`);
+        else if (given <= 0) hints.push(`Stückzahl automatisch: ${fm2(ltMin(b))} min ÷ ${fm2(zk)} min = ${as} Stk`);
+      }
+      if (b.art === "robot" && numI(b.ms) <= 0 && mltMin(b) > 0 && zk > 0) {
+        hints.push(`Mannlos: ${fm2(mltMin(b))} min ÷ ${fm2(zk)} min = ${autoMs(b)} Stk`);
+      }
+    }
+
+    const rowsHtml = b.rows.map((r, ri) => {
+      const mVal = rowMin(r, b);
+      const pm = r.mode === "int"
+        ? `<div class="fld pre"><span class="p">jedes</span><input type="text" inputmode="numeric" data-af="n" placeholder="10" value="${esc(r.n)}"><span class="u">. Teil</span></div>`
+        : r.mode === "fix"
+          ? `<div class="fld wide"><input type="text" inputmode="numeric" data-af="n" placeholder="1" value="${esc(r.n)}"><span class="u">× / Schicht</span></div>`
+          : "";
+
+      const u = r.unit === "s" ? "s" : "min";
+      const fg = (!isOther && r.mode === "int" && effWk(r) === "hart")
+        ? `<span>danach Freigabemessung</span><div class="fld"><input type="text" inputmode="decimal" data-af="fg" placeholder="0" value="${esc(r.fg)}"><span class="u">${u}</span></div>`
+        : "";
+
+      const wkSel = (!isOther && r.mode !== "fix")
+        ? `<div class="wk"><span>Ablaufplan:</span>
+            <select data-af="wk">
+              ${(r.mode === "teil"
+                ? [["haupt","Maschine steht dabei (Haupttätigkeit)"],["neben","flexibel, bis Schichtende (Nebentätigkeit)"]]
+                : [["hart","Maschine steht, wenn nicht rechtzeitig"],["weich","Maschine läuft weiter (nur Verspätung)"]]
+              ).map(([k, l]) => `<option value="${k}"${k===effWk(r)?" selected":""}>${l}</option>`).join("")}
+            </select>${fg}
+          </div>`
+        : "";
+
+      return `<div class="arow${r.pinned?" pinned":""}" data-bi="${bi}" data-ri="${ri}">
+        <button type="button" class="pin-btn${r.pinned?" on":""}" data-a="togglePin" title="${isOther?"Bei sonstigen Tätigkeiten nicht nötig":(r.pinned?"Fixiert für diese Maschine (klicken zum Lösen)":"Als Standard-Aufgabe für diese Maschine fixieren")}" ${isOther?"disabled":""}>📌</button>
+        <select data-af="task">
+          <option value="">Aufgabe wählen</option>
+          ${A.tasks.map(t => `<option${t===r.task?" selected":""}>${esc(t)}</option>`).join("")}
+          ${r.task && !A.tasks.includes(r.task) ? `<option selected>${esc(r.task)}</option>` : ""}
+        </select>
+        <div class="fld">
+          <input type="text" inputmode="decimal" data-af="min" placeholder="0" value="${esc(r.min)}">
+          <select class="us" data-af="unit"><option value="min"${r.unit!=="s"?" selected":""}>min</option><option value="s"${r.unit==="s"?" selected":""}>s</option></select>
+        </div>
+        <select data-af="mode">
+          ${MODES.map(([k, l]) => `<option value="${k}"${k===r.mode?" selected":""}>${l}</option>`).join("")}
+        </select>
+        <div>${pm}</div>
+        <span class="res">${fm2(mVal)} min</span>
+        <button type="button" class="x" data-a="delARow" title="Aufgabe entfernen">✕</button>
+        ${wkSel}
+        ${(!isOther && b.art==="robot" && (r.mode==="teil"||r.mode==="int") && effMs(b)>0)
+          ? `<label class="mn"><input type="checkbox" data-af="ml"${effML(r,b)?" checked":""}> inkl. mannlos gefertigte Teile (${effMs(b)} Stk)</label>`
+          : ""}
+      </div>`;
+    }).join("");
+
+    return `<section class="card ablock${isOther?" other-act":""}" data-bi="${bi}">
+      <div class="block-head">
+        <div>
+          <label>Maschine / Tätigkeit</label>
+          <select data-af="name">
+            <option value="">Maschine wählen</option>
+            ${M.map(m => `<option${m===b.name?" selected":""}>${esc(m)}</option>`).join("")}
+            <option value="${OTHER_ACTIVITY}"${isOther?" selected":""}>★ Sonstige Tätigkeit (ohne Maschine)</option>
+          </select>
+        </div>
+        ${isOther
+          ? `<div><label>Tätigkeit bezeichnen (z. B. Lasern, Programmieren)</label><input type="text" data-af="customAct" placeholder="z. B. Lasern / Programmieren" value="${esc(b.customAct)}"></div>`
+          : `<div><label>Artikelnummer (verknüpft mit Aufträgen)</label><input type="text" data-af="teil" list="teileList" placeholder="Artikel-Nr." value="${esc(b.teil)}"></div>`
+        }
+        <div><label>Werkzeug / Hinweis (optional)</label><input type="text" data-af="wz" value="${esc(b.wz)}"></div>
+        <div>
+          <label>${isOther ? "Anzahl / Menge" : "Stückzahl Schicht"}</label>
+          <div class="fld"><input type="text" inputmode="numeric" data-af="stk" placeholder="${!isOther && as>0 ? "Auto "+as : "0"}" value="${esc(b.stk)}"><span class="u">Stk</span></div>
+        </div>
+        <div class="del"><button type="button" class="btn s danger" data-a="delABlock">Entfernen</button></div>
+      </div>
+
+      ${!isOther ? `
+      <div class="bh2">
+        <div>
+          <label>Betriebsart</label>
+          <select data-af="art">
+            <option value="hand"${b.art!=="robot"?" selected":""}>Manuell</option>
+            <option value="robot"${b.art==="robot"?" selected":""}>Robotisiert</option>
+          </select>
+        </div>
+        <div>
+          <label>Zykluszeit pro Teil</label>
+          <div class="fld">
+            <input type="text" inputmode="decimal" data-af="zyk" placeholder="0" value="${esc(b.zyk)}">
+            <select class="us" data-af="zu"><option value="min"${b.zu!=="s"?" selected":""}>min</option><option value="s"${b.zu==="s"?" selected":""}>s</option></select>
+          </div>
+        </div>
+        <div>
+          <label>Wegzeit zur Maschine</label>
+          <div class="fld"><input type="text" inputmode="decimal" data-af="wg" placeholder="0,5" value="${esc(b.wg)}"><span class="u">min</span></div>
+        </div>
+        <div>
+          <label>Geplante Laufzeit Schicht</label>
+          <div class="fld">
+            <input type="text" inputmode="decimal" data-af="lt" placeholder="ganze Schicht" value="${esc(b.lt)}">
+            <select class="us" data-af="lu"><option value="h"${b.lu!=="min"?" selected":""}>h</option><option value="min"${b.lu==="min"?" selected":""}>min</option></select>
+          </div>
+        </div>
+        ${b.art === "robot" ? `
+        <div>
+          <label>Mannlose Laufzeit (Vorschicht)</label>
+          <div class="fld">
+            <input type="text" inputmode="decimal" data-af="mlt" placeholder="0" value="${esc(b.mlt)}">
+            <select class="us" data-af="mu"><option value="h"${b.mu!=="min"?" selected":""}>h</option><option value="min"${b.mu==="min"?" selected":""}>min</option></select>
+          </div>
+        </div>
+        <div>
+          <label>Mannlos gefertigte Teile</label>
+          <div class="fld"><input type="text" inputmode="numeric" data-af="ms" placeholder="${autoMs(b)>0?"Auto "+autoMs(b):"0"}" value="${esc(b.ms)}"><span class="u">Stk</span></div>
+        </div>` : ""}
+      </div>` : `<p class="hint" style="margin-top:0">Freie Tätigkeit ohne Maschinenbindung (z. B. Lasern, Programmieren, Werkzeug rüsten). Fließt direkt in den Schichtbedarf ein.</p>`}
+
+      ${hints.length ? `<div class="bh">${hints.map(h => `<div>${esc(h)}</div>`).join("")}</div>` : ""}
+
+      <div class="rowh">
+        <span title="Standard-Aufgabe für Maschine fixieren">Fix</span>
+        <span>Aufgabe</span>
+        <span>Zeit</span>
+        <span>Bezug</span>
+        <span>Intervall / Anzahl</span>
+        <span style="text-align:right">Ergebnis</span>
+        <span></span>
+      </div>
+      ${rowsHtml}
+      <div class="btot">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn s" data-a="addARow" data-bi="${bi}">+ Aufgabe hinzufügen</button>
+          ${!isOther && b.name ? `<span class="hint">📌 Fixierte Aufgaben bleiben bei Artikelwechsel automatisch erhalten.</span>` : ""}
+        </div>
+        <span style="font-weight:700;font-family:var(--num)">Summe: ${fm2(bs)} min</span>
+      </div>
+    </section>`;
+  }).join("");
+
+  return `<h1>Auslastung &amp; Aufgaben</h1>
+    <p class="hint">Hier hinterlegst du die konkreten Aufgaben je Maschine/Artikel sowie sonstige Tätigkeiten (z. B. Lasern, Programmieren). Über <b>📌</b> fixierst du Standard-Aufgaben dauerhaft an einer Maschine.</p>
+
+    <section class="gauge">
+      <div class="gtop">
+        <div><span class="pct" style="color:var(--${cls})">${Math.round(pct)} %</span> <span class="state" style="color:var(--${cls})">${txt}</span></div>
+        <div class="gfoot">
+          <span>Bedarf <b>${fm(totalNeed)} min</b></span>
+          <span>Nutzbar <b>${fm(avail)} min</b></span>
+          <span>${diff >= 0 ? `Reserve <b>${fm(diff)} min</b>` : `Fehlt <b class="bd">${fm(-diff)} min</b>`}</span>
+        </div>
+      </div>
+      <div class="track"><div class="fill" style="width:${Math.min(100, pct)}%;background:var(--${cls})"></div><div class="mark" style="left:90%"></div></div>
+      <div class="gfoot"><span>Markierung bei 90 % · Gilt als Basis für die Auslastungsbalken in der Schichtplanung</span></div>
+    </section>
+
+    <section class="card">
+      <div class="grid3">
+        <div><label>Datum</label><input type="date" data-as="datum" value="${esc(A.shift.datum)}"></div>
+        <div><label>Mitarbeiter (optional)</label><input type="text" data-as="ma" placeholder="Name oder Nr." value="${esc(A.shift.ma)}"></div>
+        <div>
+          <label>Schicht</label>
+          <select data-as="typ">
+            <option value="frueh"${A.shift.typ==="frueh"?" selected":""}>Frühschicht</option>
+            <option value="spaet"${A.shift.typ==="spaet"?" selected":""}>Spätschicht</option>
+            <option value="nacht"${A.shift.typ==="nacht"?" selected":""}>Nachtschicht</option>
+            <option value="normal"${A.shift.typ==="normal"?" selected":""}>Normalschicht</option>
+          </select>
+        </div>
+        <div class="span2">
+          <label>Arbeitszeit</label>
+          <div class="tv">
+            <input type="time" data-as="von" value="${esc(A.shift.von)}">
+            <span>bis</span>
+            <input type="time" data-as="bis" value="${esc(A.shift.bis)}">
+          </div>
+        </div>
+        <div><label>Gesamtzeit</label><div class="tv">${Math.round(dur)} min (${hm(dur)})</div></div>
+        <div><label>Pausen (min)</label><input type="text" inputmode="decimal" data-as="pause" value="${esc(A.shift.pause)}"></div>
+        <div><label>Puffer Unvorhergesehenes (%)</label><input type="text" inputmode="decimal" data-as="puffer" value="${esc(A.shift.puffer)}"></div>
+      </div>
+    </section>
+
+    <datalist id="teileList">${(A.teile||[]).map(t => `<option value="${esc(t)}">`).join("")}</datalist>
+    ${blocksHtml}
+
+    <div class="tools">
+      <button type="button" class="btn primary" data-a="addABlock">+ Maschine / Tätigkeit hinzufügen</button>
+      <button type="button" class="btn" data-a="addOtherBlock">+ Sonstige Tätigkeit (ohne Maschine)</button>
+      <button type="button" class="btn ghost" data-a="markAllSynced">Alle als aktuell markieren</button>
+    </div>
+
+    <section class="card">
+      <h2 style="margin-top:0">Ablaufplan-Simulation (Schichtdurchlauf)</h2>
+      <p class="hint">Simuliert die oben eingetragenen Maschinen und Aufgaben inklusive Laufzeiten, Prüfintervallen und Wegen.</p>
+      <div class="tools">
+        <button type="button" class="btn primary" data-a="runSim">Ablaufplan berechnen</button>
+        <select id="simZoom" style="width:auto">
+          <option value="1"${cur.planZoom==1?" selected":""}>Zoom: Klein</option>
+          <option value="2"${cur.planZoom==2?" selected":""}>Zoom: Mittel</option>
+          <option value="3"${cur.planZoom==3?" selected":""}>Zoom: Groß</option>
+          <option value="4"${cur.planZoom==4?" selected":""}>Zoom: Sehr groß</option>
+        </select>
+      </div>
+      <div id="simOut">${cur.lastPlan ? renderSimHtml(cur.lastPlan) : ""}</div>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary style="cursor:pointer;font-weight:700">Aufgaben-Auswahlliste verwalten</summary>
+        <div class="tools" style="margin-top:10px">
+          <input type="text" id="newTaskInput" placeholder="Neue Aufgabe (z. B. Entgraten, Lasern…)" style="max-width:280px">
+          <button type="button" class="btn" data-a="addTaskItem">Hinzufügen</button>
+        </div>
+        <div class="chips">
+          ${A.tasks.map((t, i) => `<span class="tchip">${esc(t)}<button type="button" data-a="delTaskItem" data-ti="${i}">✕</button></span>`).join("")}
+        </div>
+      </details>
+    </section>`;
+}
+
+/* Simulation für Auslastungs-Tab */
+function runSimulation() {
+  const dur = shiftDur();
+  const f = 1 / (1 - Math.min(.9, Math.max(0, num(st.auslastung.shift.puffer))/100));
+  const pause = Math.max(0, num(st.auslastung.shift.pause));
+  const machines = [], E = [];
+  const seg = (a, t0, t1, k, l, mi) => { if (t1 > t0 + 1e-9) a.push(mi == null ? {t0,t1,k,l} : {t0,t1,k,l,mi}); };
+  const addPool = (m, task, x) => { if (!(x > 0)) return; m.pool += x; const it = m.pl.find(z => z.task === task); if (it) it.rem += x; else m.pl.push({task, rem:x}); };
+
+  st.auslastung.blocks.forEach((b, bi) => {
+    if (b.name === OTHER_ACTIVITY) return;
+    const lab = b.name || ("Block " + (bi+1));
+    const Z = zykMin(b), cap = effStk(b);
+    if (!(Z > 0) || !(cap > 0)) return;
+    const m = {
+      i: machines.length, bi, lab, Z, cap, robot: b.art === "robot",
+      w: clean(b.wg) === "" ? 0.5 : Math.max(0, num(b.wg)),
+      runCap: ltMin(b), parts: 0, run: 0, ph: "", since: 0, tEnd: 0,
+      H: 0, pool: 0, svc: [], soft: [], hard: [], rel: 0, wait: 0, late: 0,
+      segs: [], pl: [], ppi: [], hn: []
+    };
+    b.rows.forEach(r => {
+      if (!r.task) return;
+      const t = Math.max(0, num(r.min)) / (r.unit === "s" ? 60 : 1);
+      const n = Math.max(0, numI(r.n));
+      const wk = effWk(r);
+      const ms = inclMs(r, b) ? effMs(b) : 0;
+      if (r.mode === "teil") {
+        if (wk === "haupt" && !m.robot) { m.H += t; m.hn.push(r.task); }
+        else { m.ppi.push({task:r.task, t}); }
+        addPool(m, r.task, t * ms);
+      } else if (r.mode === "fix") {
+        addPool(m, r.task, t * n);
+      } else if (n > 0) {
+        m.svc.push({t, iv:n, hard:wk==="hart", fg:Math.max(0, num(r.fg))/(r.unit==="s"?60:1), next:n, label:r.task});
+        if (ms) addPool(m, r.task, t * ms / n);
+      }
+    });
+    machines.push(m);
+  });
+
+  // Sonstige Tätigkeiten als Pool an virtueller Station einplanen
+  st.auslastung.blocks.forEach((b, bi) => {
+    if (b.name !== OTHER_ACTIVITY) return;
+    const tMin = blockTime(b);
+    if (tMin <= 0) return;
+    const m = {
+      i: machines.length, bi, lab: b.customAct || "Sonstige Tätigkeit", Z: 99999, cap: 0, robot: true,
+      w: 0.5, runCap: 0, parts: 0, run: 0, ph: "done", since: 0, tEnd: 0,
+      H: 0, pool: tMin, svc: [], soft: [], hard: [], rel: 0, wait: 0, late: 0,
+      segs: [], pl: [{task: b.customAct || "Sonstige Tätigkeit", rem: tMin}], ppi: [], hn: []
+    };
+    machines.push(m);
+  });
+
+  const canGo = (m, t) => m.parts < m.cap && m.run + m.Z <= m.runCap + 1e-9 && t + m.Z <= dur + 1e-9;
+  const go = (m, t) => { if (!canGo(m, t)) { m.ph = "done"; m.since = t; return; } m.ph = "run"; m.tEnd = t + m.Z; seg(m.segs, t, t + m.Z, "run", "Läuft"); };
+  const resume = (m, t) => {
+    const hand = !m.robot && m.H > 0;
+    if (!canGo(m, t + (hand ? m.H * f : 0))) { m.ph = "done"; m.since = t; return; }
+    if (hand) { m.ph = "need"; m.since = t; } else go(m, t);
+  };
+  const complete = m => {
+    const tc = m.tEnd; m.parts++; m.run += m.Z;
+    m.ppi.forEach(x => addPool(m, x.task, x.t));
+    if (m.rel > 0) { m.hard.push({t:m.rel, label:"Freigabemessung"}); m.rel = 0; }
+    m.svc.forEach(s => {
+      while (!s.pend && m.parts >= s.next - 1e-9) {
+        if (s.hard) { m.hard.push({t:s.t, label:s.label, s}); s.pend = true; }
+        else { m.soft.push({t:s.t, label:s.label, due:tc}); s.next += s.iv; }
+      }
+    });
+    if (m.hard.length) { m.ph = "block"; m.since = tc; return; }
+    resume(m, tc);
+  };
+  const advance = up => { for (;;) { let m = null; machines.forEach(x => { if (x.ph === "run" && x.tEnd <= up + 1e-9 && (!m || x.tEnd < m.tEnd)) m = x; }); if (!m) return; complete(m); } };
+  const trav = (a, b) => a < 0 || a === b ? 0 : (machines[a].w + machines[b].w) / 2 * f;
+  const waitSeg = (m, t) => { if (t > m.since + 1e-9) { seg(m.segs, m.since, t, "wait", "Wartet auf Mitarbeiter"); m.wait += t - m.since; } };
+
+  machines.forEach(m => { if (m.cap > 0) resume(m, 0); });
+  let te = 0, loc = -1, paused = pause <= 0, g = 0;
+  while (te < dur - 1e-9 && g++ < 30000) {
+    advance(te);
+    if (!paused && te >= dur / 2 - 1e-9) { const d = Math.min(pause, dur - te); seg(E, te, te + d, "pause", "Pause"); te += d; paused = true; continue; }
+    let a = null;
+    const bl = machines.filter(m => m.ph === "block").sort((x, y) => x.since - y.since)[0];
+    if (bl) a = {k:"hard", m:bl};
+    else {
+      const nd = machines.filter(m => m.ph === "need").sort((x, y) => x.bi - y.bi || x.since - y.since)[0];
+      if (nd) a = {k:"hand", m:nd};
+      else {
+        let sj = null; machines.forEach(m => m.soft.forEach(j => { if (!sj || j.due < sj.j.due) sj = {m, j}; }));
+        if (sj) a = {k:"soft", m:sj.m, j:sj.j};
+        else { const pl = machines.filter(m => m.pool > 1e-6).sort((x, y) => y.pool - x.pool)[0]; if (pl) a = {k:"fill", m:pl}; }
+      }
+    }
+    if (!a) {
+      let nx = dur; machines.forEach(m => { if (m.ph === "run" && m.tEnd < nx) nx = m.tEnd; });
+      if (nx <= te + 1e-9) break;
+      seg(E, te, nx, "idle", "Frei"); te = nx; continue;
+    }
+    const m = a.m, tr = trav(loc, m.i), ts = te + tr;
+    if (ts >= dur - 1e-9) { seg(E, te, dur, "travel", "Weg zu " + m.lab, m.i); te = dur; break; }
+    seg(E, te, ts, "travel", "Weg zu " + m.lab, m.i);
+    if (a.k === "hand") {
+      waitSeg(m, ts); const e = Math.min(dur, ts + m.H * f);
+      const hl = m.hn.length ? m.hn.join(" + ") : "Einlegen/Start";
+      seg(E, ts, e, "hand", m.lab + ": " + hl, m.i); seg(m.segs, ts, e, "hand", hl);
+      te = e; loc = m.i; go(m, te);
+    } else if (a.k === "hard") {
+      waitSeg(m, ts); const j = m.hard.shift(), e = Math.min(dur, ts + j.t * f);
+      seg(E, ts, e, "service", m.lab + ": " + j.label, m.i); seg(m.segs, ts, e, "service", j.label);
+      te = e; loc = m.i;
+      if (j.s) { j.s.pend = false; j.s.next = m.parts + j.s.iv; if (j.s.fg > 0) m.rel = j.s.fg; }
+      if (m.hard.length) m.since = te; else resume(m, te);
+    } else if (a.k === "soft") {
+      const j = a.j, e = Math.min(dur, ts + j.t * f); m.late += Math.max(0, ts - j.due);
+      m.soft.splice(m.soft.indexOf(j), 1);
+      seg(E, ts, e, "soft", m.lab + ": " + j.label, m.i); te = e; loc = m.i;
+    } else {
+      const d = Math.min(m.pool * f, dur - ts, 15 * f);
+      let nd = d / f, tt = ts;
+      for (const it of m.pl) {
+        if (nd <= 1e-9) break;
+        const x = Math.min(it.rem, nd);
+        if (x <= 1e-9) continue;
+        seg(E, tt, tt + x * f, "fill", m.lab + ": " + it.task, m.i);
+        tt += x * f; it.rem -= x; nd -= x;
+      }
+      m.pl = m.pl.filter(it => it.rem > 1e-9); m.pool -= d / f; te = ts + d; loc = m.i;
+    }
+  }
+  advance(dur);
+  machines.forEach(m => { if (m.ph === "need" || m.ph === "block") waitSeg(m, dur); m.rest = m.pool + m.soft.reduce((s, j) => s + j.t, 0) + m.hard.reduce((s, j) => s + j.t, 0); });
+  return {dur, machines, E};
+}
+
+function renderSimHtml(R) {
+  const {dur, machines, E} = R;
+  if (!machines.length) return `<p class="hint">Bitte mindestens eine Maschine mit Zykluszeit oder eine sonstige Tätigkeit eintragen.</p>`;
+  const PX = {1:1.5, 2:2.8, 3:4.5, 4:7}[cur.planZoom] || 2.8;
+  const L = 140, empH = 32, rh = 24, top = 22, H = top + empH + machines.length * rh + 8, Wc = Math.round(dur * PX) + 16;
+  const sx = t => 8 + Math.min(t, dur) * PX, yM = i => top + empH + i * rh;
+  const mcol = i => `hsl(${Math.round((i*137.5+20)%360)} 55% 42%)`;
+  const hmOff = off => { const p = (st.auslastung.shift.von||"04:20").split(":").map(Number); const x = Math.round(((p[0]||0)*60+(p[1]||0)+off)%1440)%1440; return String(Math.floor(x/60)).padStart(2,"0")+":"+String(x%60).padStart(2,"0"); };
+
+  let g = `<svg viewBox="0 0 ${Wc} ${H}" width="${Wc}" height="${H}" style="display:block">`;
+  for (let h = 0; h <= dur + 1e-9; h += 60) {
+    const x = sx(h);
+    g += `<line x1="${x}" x2="${x}" y1="14" y2="${H-6}" class="gl"/><text x="${x}" y="10" class="gt" text-anchor="${h===0?"start":"middle"}">${hmOff(h)}</text>`;
+  }
+  E.forEach(s => {
+    if (s.k === "idle") return;
+    const x = sx(s.t0), w = Math.max(1.5, sx(s.t1) - x), y = top, h = empH - 6;
+    const dt = `${hmOff(s.t0)}–${hmOff(s.t1)} · ${s.l||s.k} (${fm2(s.t1-s.t0)} min)`;
+    if (s.k === "pause" || s.k === "travel") {
+      g += `<rect x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${h}" class="gb g-${s.k}" data-d="${esc(dt)}"/>`;
+    } else {
+      g += `<rect x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${h}" fill="${mcol(s.mi)}" class="gb" data-d="${esc(dt)}"/>`;
+      g += `<rect x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="4" class="g-${s.k}" pointer-events="none"/>`;
+    }
+  });
+  machines.forEach((m, i) => {
+    m.segs.forEach(s => {
+      if (s.k === "idle") return;
+      const x = sx(s.t0), w = Math.max(1.5, sx(s.t1) - x), y = yM(i);
+      const dt = `${m.lab}: ${hmOff(s.t0)}–${hmOff(s.t1)} · ${s.l||s.k} (${fm2(s.t1-s.t0)} min)`;
+      g += `<rect x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${rh-6}" class="gb g-${s.k}" data-d="${esc(dt)}"/>`;
+    });
+  });
+  g += `</svg>`;
+
+  let labSvg = `<svg class="glab" viewBox="0 0 ${L} ${H}" width="${L}" height="${H}">`;
+  labSvg += `<text x="4" y="${top+empH/2}" class="gt" style="font-weight:700;fill:var(--ink)">Mitarbeiter</text>`;
+  machines.forEach((m, i) => {
+    labSvg += `<rect x="4" y="${yM(i)+3}" width="9" height="9" rx="2" fill="${mcol(i)}"/><text x="18" y="${yM(i)+12}" class="gt">${esc(m.lab.slice(0,18))}</text>`;
+  });
+  labSvg += `</svg>`;
+
+  const rows = machines.map(m => `<tr>
+    <td>${esc(m.lab)}</td>
+    <td>${m.cap > 0 ? m.cap + " Stk" : "Tätigkeit"}</td>
+    <td><b>${m.cap > 0 ? m.parts + " Stk" : (m.rest <= 0.5 ? "Erledigt" : "Offen")}</b></td>
+    <td>${fm2(m.wait)} min</td>
+    <td class="${m.parts < m.cap || m.rest > 0.5 ? "bd" : "ok"}">${m.parts < m.cap || m.rest > 0.5 ? "⚠ Rückstand" : "✓ Machbar"}</td>
+  </tr>`).join("");
+
+  return `<div class="pdet" id="simDet">Balken antippen für Details zu Uhrzeit &amp; Tätigkeit.</div>
+    <div class="glayout">${labSvg}<div class="gwrap">${g}</div></div>
+    <table class="mt"><thead><tr><th>Maschine / Tätigkeit</th><th>Ziel</th><th>Geschafft</th><th>Wartezeit</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/* ============================================================
+   ANSICHT 3: AUFTRÄGE JE MASCHINE (mit Min/Sec <-> Dezimal & aufklappbaren Folgeaufträgen)
+   ============================================================ */
+function ordersView() {
+  if (cur.edit != null) {
+    const m = cur.edit, d = ordGet(m) || {};
+    const msCur = decToMinSec(d.mpp);
+    const msNext = decToMinSec(d.nextMpp);
+    const hasNextData = d.nextSame && d.nextSame !== "none";
+
+    return `<h2>${esc(M[m])} – Auftrag bearbeiten</h2>
+      <div class="card">
+        <div class="fr"><label>Status</label><select id="o_status">${STA.map(s => `<option${(d.status||STA[0])===s?" selected":""}>${s}</option>`).join("")}</select></div>
+        <div class="fr"><label>Artikelnummer</label><input id="o_artNr" type="text" value="${esc(d.artNr??"")}" placeholder="z. B. 450-1029"></div>
+        <div class="fr"><label>Auftragsnummer</label><input id="o_order" type="text" value="${esc(d.order??"")}" placeholder="z. B. FA-2026-881"></div>
+        <div class="fr"><label>Gesamtstück</label><input id="o_total" type="number" step="any" value="${esc(d.total??"")}"></div>
+        <div class="fr"><label>Gutteile</label><input id="o_good" type="number" step="any" value="${esc(d.good??"")}"></div>
+        <div class="fr"><label>Ausschuss</label><input id="o_scrap" type="number" step="any" value="${esc(d.scrap??"")}"></div>
+
+        <div class="fr">
+          <label>Laufzeit pro Stück (Min:Sec ↔ Dezimal)</label>
+          <div class="time-conv">
+            <div class="time-conv-sub">
+              <input id="o_mpp_m" type="number" min="0" step="1" placeholder="Min" value="${d.mpp ? msCur.m : ""}">
+              <span>min</span>
+              <input id="o_mpp_s" type="number" min="0" max="59" step="1" placeholder="Sec" value="${d.mpp ? msCur.s : ""}">
+              <span>sec</span>
+            </div>
+            <div class="time-conv-sub">
+              <input id="o_mpp" type="text" inputmode="decimal" placeholder="Dezimalminuten" value="${esc(d.mpp??"")}">
+              <span>min (dez.)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="fr"><label>Rüstzeit (h)</label><input id="o_setup" type="number" step="any" value="${esc(d.setup??"")}"></div>
+        <div class="fr"><label>Verteilzeit (%)</label><input id="o_vz" type="number" step="any" value="${esc(d.vz??"")}" placeholder="Standard ${st.vz}"></div>
+        <div class="fr"><label>Notiz</label><textarea id="o_note" rows="2">${esc(d.note??"")}</textarea></div>
+
+        <details class="next-ord-box" ${hasNextData ? "open" : ""}>
+          <summary>
+            <span>▸ Folgeauftrag planen (anklicken zum Auf-/Zuklappen)</span>
+            <span style="font-size:12px;font-weight:400">${d.nextSame === "same" ? "Gleicher Artikel" : d.nextSame === "new" ? "Neuer Artikel" : "Nicht hinterlegt"}</span>
+          </summary>
+          <div class="next-ord-inner">
+            <div class="fr">
+              <label>Folgeauftrag-Typ</label>
+              <select id="o_nextSame">
+                <option value="none"${!d.nextSame||d.nextSame==="none"?" selected":""}>Noch kein Folgeauftrag geplant</option>
+                <option value="same"${d.nextSame==="same"?" selected":""}>Gleicher Artikel (kein Rüsten nötig)</option>
+                <option value="new"${d.nextSame==="new"?" selected":""}>Neuer Artikel (Umrüsten erforderlich)</option>
+              </select>
+            </div>
+            <div class="fr"><label>Folge-Auftragsnummer</label><input id="o_nextOrder" type="text" value="${esc(d.nextOrder??"")}" placeholder="z. B. FA-2026-882"></div>
+            <div class="fr"><label>Folge-Artikelnummer</label><input id="o_nextArtNr" type="text" value="${esc(d.nextArtNr??"")}" placeholder="Falls neuer Artikel"></div>
+            <div class="fr"><label>Folge-Gesamtstückzahl</label><input id="o_nextTotal" type="number" step="any" value="${esc(d.nextTotal??"")}" placeholder="Stückzahl Folgeauftrag"></div>
+            <div class="fr">
+              <label>Folge-Laufzeit / Stück</label>
+              <div class="time-conv">
+                <div class="time-conv-sub">
+                  <input id="o_nextMpp_m" type="number" min="0" step="1" placeholder="Min" value="${d.nextMpp ? msNext.m : ""}">
+                  <span>min</span>
+                  <input id="o_nextMpp_s" type="number" min="0" max="59" step="1" placeholder="Sec" value="${d.nextMpp ? msNext.s : ""}">
+                  <span>sec</span>
+                </div>
+                <div class="time-conv-sub">
+                  <input id="o_nextMpp" type="text" inputmode="decimal" placeholder="Dezimalminuten" value="${esc(d.nextMpp??"")}">
+                  <span>min (dez.)</span>
+                </div>
+              </div>
+            </div>
+            <div class="fr"><label>Folge-Rüstzeit (h)</label><input id="o_nextSetup" type="number" step="any" value="${esc(d.nextSetup??"")}" placeholder="z. B. 1.5"></div>
+          </div>
+        </details>
+
+        <div class="tools" style="margin-top:14px">
+          <button type="button" class="btn primary" data-a="osave">Speichern &amp; Aufgaben koppeln</button>
+          <button type="button" class="btn danger" data-a="oreset">Zurücksetzen</button>
+          <button type="button" class="btn ghost" data-a="ocancel">Abbrechen</button>
+        </div>
+      </div>`;
+  }
+
+  const cards = M.map((n, m) => {
+    const d = ordGet(m);
+    if (!d) return `<button type="button" class="oc st-none" data-o="${m}"><b>${esc(n)}</b><br><span class="hint">Kein Auftrag</span></button>`;
+    const fin = finOf(d), remain = Math.max(0, Math.round((fin - Date.now())/60000));
+    const p = d.total ? Math.min(100, Math.round(num(d.good) / d.total * 100)) : 0;
+    const ms = decToMinSec(d.mpp);
+
+    // Kompakte Übersicht des Folgeauftrags direkt auf der Karte
+    let nextSummaryHtml = "";
+    if (d.nextSame && d.nextSame !== "none") {
+      const nTotal = num(d.nextTotal);
+      const nMpp = num(d.nextMpp);
+      const nRunH = (nTotal * nMpp * (1 + vzOf(d)/100)) / 60;
+      const nSetup = num(d.nextSetup);
+      const label = d.nextSame === "same" ? "Folgeauftrag (gleicher Artikel)" : `Folgeauftrag (${esc(d.nextArtNr||"neuer Artikel")})`;
+      nextSummaryHtml = `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:12.5px;color:#7eb8f0">
+        ↳ <b>${label}</b>${d.nextOrder ? " · " + esc(d.nextOrder) : ""}
+        ${nTotal > 0 ? ` · <b>${fm(nTotal,0)} Stk</b>` : ""}
+        ${nRunH > 0 ? ` · Laufzeit ~${fm(nRunH)} h` : ""}
+        ${nSetup > 0 ? ` · Rüstzeit ${fm(nSetup)} h` : ""}
+      </div>`;
+    }
+
+    return `<button type="button" class="oc ${stCls(m)}" data-o="${m}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <b>${esc(n)}</b>
+          ${d.artNr ? ` <span class="badge info">Art. ${esc(d.artNr)}</span>` : ""}
+          ${d.order ? ` <span class="hint">Auftrag: ${esc(d.order)}</span>` : ""}
+        </div>
+        <span class="hint">${d.mpp ? `${ms.m}m ${ms.s}s (${fm2(num(d.mpp))} min/Stk)` : ""}</span>
+      </div>
+      <div style="margin-top:4px"><b>${fm(num(d.good),0)} / ${fm(num(d.total),0)} Stück</b></div>
+      <div class="bar"><span style="width:${p}%"></span></div>
+      <span class="hint">${esc(d.status||STA[0])} · Rest ${hm(remain)} · Fertig ${fdt(fin)}</span>
+      ${nextSummaryHtml}
+    </button>`;
+  }).join("");
+
+  return `<h1>Aufträge je Maschine</h1>
+    <p class="hint">Der Farbbalken links zeigt den aktuellen Status. Laufzeiten lassen sich wahlweise in <b>Min/Sec</b> oder <b>Dezimalminuten</b> eingeben. Beim Speichern werden Artikelnummer und Zykluszeit automatisch mit „Auslastung &amp; Aufgaben“ gekoppelt.</p>
+    ${cards}`;
+}
+
+/* ============================================================
+   ANSICHT 4: QUALIFIKATIONEN & SCHICHTEN
+   ============================================================ */
+function matrixView() {
+  const rows = st.emp.map((e, ei) => {
+    const checks = M.map((_, mi) => {
+      const checked = e.machines[mi] !== false;
+      return `<td><input type="checkbox" data-ei="${ei}" data-mi="${mi}" ${checked?"checked":""} title="${esc(M[mi])}"></td>`;
+    }).join("");
+    return `<tr>
+      <td>
+        <b>${esc(e.name)}</b>
+        <span class="badge ${e.role==="Einrichter"?"ein":"bed"}">${esc(e.role)}</span>
+        <div class="hint" style="margin:2px 0 0">${(e.shifts||[]).join(" · ")||"keine Schicht"}</div>
+      </td>
+      ${checks}
+    </tr>`;
+  }).join("");
+
+  const empEditor = st.emp.map((e, ei) => `
+    <div class="er" data-ei="${ei}">
+      <input type="text" data-f="name" value="${esc(e.name)}">
+      <select data-f="role">
+        <option value="Bediener"${e.role==="Bediener"?" selected":""}>Bediener</option>
+        <option value="Einrichter"${e.role==="Einrichter"?" selected":""}>Einrichter</option>
+      </select>
+      <div class="shifts">
+        ${SHIFT_NAMES.map(s => `<label><input type="checkbox" data-shift="${s}" ${(e.shifts||[]).includes(s)?"checked":""}> ${s}</label>`).join("")}
+      </div>
+      <button type="button" class="x" data-a="delEmp">✕</button>
+    </div>`).join("");
+
+  return `<h1>Qualifikationen &amp; Schichten</h1>
+    <p class="hint"><b>Einrichter</b> dürfen rüsten und produzieren. <b>Bediener</b> dürfen nur bereits eingerichtete Maschinen betreuen.</p>
+    <h2>Mitarbeiter verwalten</h2>
+    <div class="card">
+      ${empEditor}
+      <div class="tools" style="margin-top:12px">
+        <input type="text" id="newName" placeholder="Neuer Mitarbeiter" style="max-width:200px">
+        <select id="newRole" style="max-width:150px"><option>Bediener</option><option>Einrichter</option></select>
+        <button type="button" class="btn primary" data-a="addEmp">Hinzufügen</button>
+      </div>
+    </div>
+    <h2>Maschinen-Matrix</h2>
+    <div class="card matrix">
+      <table>
+        <thead><tr><th>Mitarbeiter</th>${M.map(n => `<th title="${esc(n)}">${esc(n.replace(/ - /g," ").slice(0,9))}</th>`).join("")}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+/* ============================================================
+   ANSICHT 5: TAGESANSICHT (mit schmalem Auftragsbalken unter Mitarbeitereinteilung)
+   ============================================================ */
+function dayView() {
+  const k = sel(), n = new Date(), nm = n.getHours()*60 + n.getMinutes();
+  const cpk = kd(nm >= WE ? dt(1) : dt(0)), cpos = nm >= WE ? nm - 1440 : nm;
+  const pc = x => (x - WS) / WL * 100;
+  const own = m => G(k).seg.filter(s => s.m === m && Math.min(s.t, WE) > s.f).map(s => ({...s, c:Math.min(s.t, WE)}));
+  const blk = s => `<div class="gb" style="left:${pc(s.f)}%;width:${pc(s.c)-pc(s.f)}%;background:${col(s.emp)}" title="${esc(s.emp||"?")} ${tm(s.f)}–${tm(s.t)}">${esc(s.emp||"?")} ${tm(s.f)}–${tm(s.t)}</div>`;
+  const hh = [0,1,2,3,4,5,6].map(i => `<span style="left:${i/6*100}%">${tm(WS + i*240)}</span>`).join("");
+
+  const orderBar = m => {
+    const d = ordGet(m); if (!d) return "";
+    const dayStart = at(k, WS), dayEnd = at(k, WE);
+    const fin = finOf(d);
+    const s = Math.max(Date.now(), dayStart);
+    const e = Math.min(fin, dayEnd);
+    if (e <= s) return "";
+    const a = (s - at(k, 0)) / 6e4;
+    const b = (e - at(k, 0)) / 6e4;
+    const cls = stCls(m);
+    const finishesToday = fin <= dayEnd;
+    const lbl = finishesToday
+      ? `${d.artNr ? "Art. "+d.artNr+" · " : ""}Fertig ${new Date(fin).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})}`
+      : `${d.artNr ? "Art. "+d.artNr+" · " : ""}läuft über gesamten Tag →`;
+    return `<div class="ob ${cls}" style="left:${pc(a)}%;width:${Math.max(2, pc(b)-pc(a))}%" title="${esc(lbl)}">${esc(lbl)}</div>
+      ${finishesToday ? `<span class="fin-mark" style="left:${pc(b)}%"></span>` : ""}`;
+  };
+
+  const rows = M.map((nme, m) => {
+    const d = ordGet(m);
+    let sub = "";
+    if (d) {
+      const fin = finOf(d), remain = Math.max(0, Math.round((fin - Date.now())/60000));
+      const fullDay = fin >= at(k, WE);
+      sub = `<div style="font-size:11.5px;color:var(--mut);margin-top:2px">
+        ${d.artNr ? `<b>Art. ${esc(d.artNr)}</b> · ` : ""}Rest ${hm(remain)}<br>
+        <span style="color:${fullDay?"var(--ok)":"#7eb8f0"}">${fullDay ? "Läuft ganzen Tag (24h)" : "Fertig " + fdt(fin)}</span>
+      </div>`;
+    }
+    return `<div class="gr">
+      <div class="gn">${esc(nme)}${sub}</div>
+      <div class="g-bars">
+        <div class="gl-emp">
+          ${k === cpk ? `<span class="now" style="left:${pc(cpos)}%"></span>` : ""}
+          ${own(m).map(blk).join("")}
+        </div>
+        <div class="gl-ord" title="Auftragslaufzeit">
+          ${k === cpk ? `<span class="now" style="left:${pc(cpos)}%"></span>` : ""}
+          ${orderBar(m)}
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+
+  return `${weekNav()}${strip()}
+    <h2>${lab(pd(k))}</h2>
+    <p class="hint">Oben: Mitarbeitereinteilung · Schmaler Balken darunter: Laufzeit des aktuellen Auftrags über die Schichten hinweg (inkl. Fertigstellungszeitpunkt).</p>
+    <div class="gs"><div class="gt"><div class="gh">${hh}</div>${rows}</div></div>
+    <div class="leg">${st.emp.map(e => `<span><i style="background:${col(e.name)}"></i>${esc(e.name)}</span>`).join("")}</div>`;
+}
+
+/* ============================================================
+   HAUPT-RENDERER & EVENT-HANDLER
+   ============================================================ */
+function render() {
+  document.querySelectorAll(".navbtn").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === cur.tool));
+  const lbl = document.getElementById("curViewLbl");
+  if (lbl) lbl.textContent = VIEW_TITLES[cur.tool] || "Schichtplanung";
+
+  // Warnpunkt am Tab "Schichtplanung", falls Aufgaben/Artikel nicht synchron sind
+  const planBtn = document.querySelector('.navbtn[data-tool="plan"]');
+  if (planBtn) planBtn.classList.toggle("warn-dot", hasAnySyncWarnings());
+
+  const app = document.getElementById("app");
+  try {
+    if (cur.tool === "plan") app.innerHTML = planView();
+    else if (cur.tool === "auslastung") app.innerHTML = auslastungView();
+    else if (cur.tool === "orders") app.innerHTML = ordersView();
+    else if (cur.tool === "matrix") app.innerHTML = matrixView();
+    else if (cur.tool === "day") app.innerHTML = dayView();
+  } catch (err) {
+    console.error(err);
+    app.innerHTML = `<div class="card" style="border-left:4px solid var(--bad)">
+      <b>Darstellungsfehler erkannt:</b> ${esc(err.message)}
+      <p class="hint">Falls ein alter Browser-Speicherstand den Fehler auslöst, kannst du ihn hier zurücksetzen:</p>
+      <button type="button" class="btn danger" onclick="localStorage.removeItem('${STORAGE_KEY}');localStorage.removeItem('schicht_cnc_v1');location.reload();">Speicherstand zurücksetzen &amp; neu laden</button>
+    </div>`;
+  }
+}
+
+/* Mobile Topbar Toggle */
+document.getElementById("menuToggle").addEventListener("click", () => {
+  const tb = document.getElementById("topbar");
+  const isOpen = tb.classList.toggle("open");
+  document.getElementById("menuToggle").setAttribute("aria-expanded", String(isOpen));
+});
+
+/* Klick-Events */
+document.addEventListener("click", ev => {
+  const t = ev.target.closest("button,[data-o]");
+  if (!t) return;
+  const a = t.dataset;
+  cur.msg = "";
+
+  // Navigation
+  if (a.tool) {
+    cur.tool = a.tool; cur.edit = null;
+    document.getElementById("topbar").classList.remove("open");
+    document.getElementById("menuToggle").setAttribute("aria-expanded", "false");
+    render(); return;
+  }
+  if (a.o !== undefined) { cur.edit = +a.o; cur.tool = "orders"; render(); return; }
+  if (a.i !== undefined) { cur.i = +a.i; render(); return; }
+  if (a.wn !== undefined) {
+    if (a.wn === "0") {
+      const n = new Date(), nm = n.getHours()*60 + n.getMinutes();
+      const df = Math.round((pd(kd(nm >= WE ? dt(1) : dt(0))) - pd(wdays(0)[0])) / 864e5);
+      cur.w = Math.floor(df/7); cur.i = ((df%7)+7)%7;
+    } else cur.w += +a.wn;
+    render(); return;
+  }
+
+  // Simulation Detail-Anzeige
+  const gb = ev.target.closest(".gb");
+  if (gb && gb.dataset.d) {
+    const det = document.getElementById("simDet");
+    if (det) det.textContent = gb.dataset.d;
+    return;
+  }
+
+  const k = sel();
+
+  // Schicht hinzufügen
+  if (a.a === "add") {
+    const p = SH[+a.p] || ["", 480, 960];
+    const d = D(k); d.e = 1;
+    const m = a.m !== undefined ? +a.m : +t.closest("[data-m]").dataset.m;
+    const bestShift = +a.p >= 0 ? +a.p : 1;
+    const needsRue = !!Jg(k, m).rue;
+    const match = matchingEmps(m, bestShift, needsRue);
+    d.seg.push({m, emp: match[0]?.name || "", f: p[1], t: p[2]});
+    save(); render(); return;
+  }
+  if (a.a === "del") {
+    const d = D(k); d.e = 1;
+    d.seg.splice(+t.closest("[data-si]").dataset.si, 1);
+    save(); render(); return;
+  }
+  if (a.a === "copy") {
+    const s = srcOf(k);
+    if (s) { st.days[k] = {job:clone(st.days[s].job), seg:clone(st.days[s].seg), e:1}; save(); }
+    else cur.msg = "Kein vorheriger Arbeitstag gefunden.";
+    render(); return;
+  }
+  if (a.a === "clear") { st.days[k] = {job:{}, seg:[], e:1}; save(); render(); return; }
+
+  // Synchronisation Aufträge <-> Auslastung
+  if (a.a === "syncOne") {
+    syncMachineFromOrder(+a.m);
+    cur.msg = M[+a.m] + " wurde aktualisiert.";
+    render(); return;
+  }
+  if (a.a === "syncAll") {
+    M.forEach((_, m) => { if (getMachineTaskSummary(m).needsUpdate) syncMachineFromOrder(m); });
+    cur.msg = "Alle Maschinen & Aufgaben wurden synchronisiert.";
+    render(); return;
+  }
+  if (a.a === "openAusl") {
+    const mIdx = +a.m;
+    syncMachineFromOrder(mIdx);
+    cur.tool = "auslastung"; render(); return;
+  }
+  if (a.a === "markAllSynced") {
+    st.auslastung.blocks.forEach(b => { b.needsUpdate = false; b.syncedHash = computeBlockHash(b); });
+    save(); render(); return;
+  }
+
+  // Aufträge bearbeiten
+  if (a.a === "editOrd") { cur.edit = +a.m; cur.tool = "orders"; render(); return; }
+  if (a.a === "ocancel") { cur.edit = null; render(); return; }
+  if (a.a === "osave") {
+    const m = cur.edit;
+    const prevOrd = ordGet(m);
+    const o = {
+      status: document.getElementById("o_status").value,
+      artNr: document.getElementById("o_artNr").value.trim(),
+      order: document.getElementById("o_order").value.trim(),
+      total: num(document.getElementById("o_total").value),
+      good: num(document.getElementById("o_good").value),
+      scrap: num(document.getElementById("o_scrap").value),
+      mpp: num(document.getElementById("o_mpp").value),
+      setup: num(document.getElementById("o_setup").value),
+      vz: document.getElementById("o_vz").value.trim() === "" ? "" : num(document.getElementById("o_vz").value),
+      note: document.getElementById("o_note").value,
+      nextSame: document.getElementById("o_nextSame").value,
+      nextOrder: document.getElementById("o_nextOrder").value.trim(),
+      nextArtNr: document.getElementById("o_nextArtNr").value.trim(),
+      nextTotal: num(document.getElementById("o_nextTotal").value),
+      nextMpp: num(document.getElementById("o_nextMpp").value),
+      nextSetup: num(document.getElementById("o_nextSetup").value),
+      updatedAt: Date.now()
+    };
+    o.finishAt = Date.now() + runMin(o, o.status) * 60000;
+    ordSet(m, o);
+
+    // Artikelnummer in Autocomplete-Liste aufnehmen
+    if (o.artNr && !st.auslastung.teile.includes(o.artNr)) {
+      st.auslastung.teile.push(o.artNr);
+      st.auslastung.teile.sort();
+    }
+
+    // Prüfe ob Artikel geändert wurde -> markiere Aktualisierung oder kopple direkt
+    const blk = st.auslastung.blocks.find(b => b.name === M[m]);
+    if (blk) {
+      if (o.artNr && (blk.teil || "").trim() !== o.artNr) {
+        blk.needsUpdate = true;
+      }
+      if (o.mpp > 0) { blk.zyk = String(o.mpp).replace(".", ","); blk.zu = "min"; }
+    } else if (o.artNr) {
+      syncMachineFromOrder(m);
+    }
+
+    save(); cur.edit = null; render(); return;
+  }
+  if (a.a === "oreset") {
+    if (!confirm(M[cur.edit] + " wirklich zurücksetzen?")) return;
+    ordSet(cur.edit, null); save(); cur.edit = null; render(); return;
+  }
+
+  // Auslastung & Aufgaben Aktionen
+  if (a.a === "addABlock") { st.auslastung.blocks.push(newBlock()); save(); render(); return; }
+  if (a.a === "addOtherBlock") {
+    const b = newBlock(OTHER_ACTIVITY);
+    b.rows = [{task:"Lasern", min:"", unit:"min", mode:"fix", n:"1", ml:null, pinned:false}];
+    st.auslastung.blocks.push(b); save(); render(); return;
+  }
+  if (a.a === "delABlock") {
+    const bi = +t.closest("[data-bi]").dataset.bi;
+    st.auslastung.blocks.splice(bi, 1);
+    if (!st.auslastung.blocks.length) st.auslastung.blocks.push(newBlock());
+    save(); render(); return;
+  }
+  if (a.a === "addARow") {
+    const bi = +a.bi;
+    st.auslastung.blocks[bi].rows.push(newRow(false));
+    st.auslastung.blocks[bi].needsUpdate = true;
+    save(); render(); return;
+  }
+  if (a.a === "delARow") {
+    const rowEl = t.closest("[data-ri]");
+    const bi = +rowEl.dataset.bi, ri = +rowEl.dataset.ri;
+    const b = st.auslastung.blocks[bi];
+    b.rows.splice(ri, 1);
+    if (!b.rows.length) b.rows.push(newRow(false));
+    savePinnedForMachine(b);
+    saveArticleProfile(b);
+    b.needsUpdate = true;
+    save(); render(); return;
+  }
+  if (a.a === "togglePin") {
+    const rowEl = t.closest("[data-ri]");
+    const bi = +rowEl.dataset.bi, ri = +rowEl.dataset.ri;
+    const b = st.auslastung.blocks[bi];
+    const r = b.rows[ri];
+    r.pinned = !r.pinned;
+    savePinnedForMachine(b);
+    saveArticleProfile(b);
+    save(); render(); return;
+  }
+  if (a.a === "runSim") {
+    cur.lastPlan = runSimulation();
+    render(); return;
+  }
+  if (a.a === "addTaskItem") {
+    const inp = document.getElementById("newTaskInput");
+    const val = (inp?.value || "").trim();
+    if (val && !st.auslastung.tasks.includes(val)) {
+      st.auslastung.tasks.push(val);
+      save(); render();
+    }
+    return;
+  }
+  if (a.a === "delTaskItem") {
+    st.auslastung.tasks.splice(+a.ti, 1);
+    save(); render(); return;
+  }
+
+  // Mitarbeiter Qualifikationen
+  if (a.a === "addEmp") {
+    const nn = document.getElementById("newName").value.trim();
+    const rl = document.getElementById("newRole").value;
+    if (!nn) { alert("Name eingeben"); return; }
+    if (st.emp.some(e => e.name === nn)) { alert("Name schon vorhanden"); return; }
+    st.emp.push({name:nn, role:rl, shifts:["Früh"], machines:{}});
+    save(); render(); return;
+  }
+  if (a.a === "delEmp") {
+    const ei = +t.closest("[data-ei]").dataset.ei;
+    const n = st.emp[ei].name;
+    if (!confirm(n + " löschen?")) return;
+    Object.values(st.days).forEach(d => (d.seg||[]).forEach(s => { if (s.emp === n) s.emp = ""; }));
+    st.emp.splice(ei, 1); save(); render(); return;
+  }
+
+  // Gesamt-Export / Import
+  if (a.a === "exportAll") {
+    const payload = JSON.stringify(st, null, 2);
+    const blob = new Blob([payload], {type:"application/json"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `CNC-Schichtplanung_Gesamt_${kd(dt(0))}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    const gs = document.getElementById("globalStatus");
+    if (gs) { gs.textContent = "✓ Backup exportiert"; setTimeout(() => gs.textContent = "", 4000); }
+    return;
+  }
+  if (a.a === "importAll") {
+    document.getElementById("importFile").click();
+    return;
+  }
+});
+
+/* Datei-Import verarbeiten */
+document.getElementById("importFile").addEventListener("change", ev => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const imported = JSON.parse(e.target.result);
+      if (!imported || !imported.emp || !imported.auslastung) {
+        alert("Ungültige Datei: Bitte eine gültige CNC-Schichtplanung JSON-Datei wählen.");
+        return;
+      }
+      st = Object.assign(st, imported);
+      if (!Array.isArray(st.emp)) st.emp = [];
+      st.emp.forEach(emp => { if (!emp.machines) emp.machines = {}; if (!Array.isArray(emp.shifts)) emp.shifts = ["Früh"]; });
+      if (!st.days) st.days = {};
+      if (!st.orders) st.orders = {};
+      if (!st.articleProfiles) st.articleProfiles = {};
+      if (!st.machinePinned) st.machinePinned = {};
+      if (st.auslastung && Array.isArray(st.auslastung.blocks)) {
+        st.auslastung.blocks = st.auslastung.blocks.map(b => Object.assign(newBlock(), b, {
+          rows: Array.isArray(b.rows) && b.rows.length ? b.rows : [newRow(false)]
+        }));
+      }
+      save();
+      render();
+      const gs = document.getElementById("globalStatus");
+      if (gs) { gs.textContent = "✓ Gesamtdatenbank geladen"; setTimeout(() => gs.textContent = "", 4000); }
+    } catch (err) {
+      alert("Fehler beim Lesen der Datei: " + err.message);
+    }
+  };
+  reader.readAsText(file);
+  ev.target.value = "";
+});
+
+/* Live-Umrechnung Min/Sec <-> Dezimal in Auftragsbearbeitung */
+document.addEventListener("input", ev => {
+  const id = ev.target.id;
+  if (id === "o_mpp_m" || id === "o_mpp_s") {
+    const m = document.getElementById("o_mpp_m").value;
+    const s = document.getElementById("o_mpp_s").value;
+    document.getElementById("o_mpp").value = minSecToDec(m, s);
+  } else if (id === "o_mpp") {
+    const ms = decToMinSec(ev.target.value);
+    document.getElementById("o_mpp_m").value = ev.target.value.trim() ? ms.m : "";
+    document.getElementById("o_mpp_s").value = ev.target.value.trim() ? ms.s : "";
+  } else if (id === "o_nextMpp_m" || id === "o_nextMpp_s") {
+    const m = document.getElementById("o_nextMpp_m").value;
+    const s = document.getElementById("o_nextMpp_s").value;
+    document.getElementById("o_nextMpp").value = minSecToDec(m, s);
+  } else if (id === "o_nextMpp") {
+    const ms = decToMinSec(ev.target.value);
+    document.getElementById("o_nextMpp_m").value = ev.target.value.trim() ? ms.m : "";
+    document.getElementById("o_nextMpp_s").value = ev.target.value.trim() ? ms.s : "";
+  }
+});
+
+/* Change-Events für Formulare */
+document.addEventListener("change", ev => {
+  const t = ev.target;
+  const k = sel();
+
+  // Zoom in Simulation
+  if (t.id === "simZoom") {
+    cur.planZoom = +t.value;
+    render(); return;
+  }
+
+  // Matrix Checkbox
+  if (t.dataset.ei !== undefined && t.dataset.mi !== undefined) {
+    st.emp[+t.dataset.ei].machines[+t.dataset.mi] = t.checked;
+    save(); return;
+  }
+
+  // Mitarbeiter-Editor
+  const er = t.closest("[data-ei]");
+  if (er && cur.tool === "matrix") {
+    const ei = +er.dataset.ei, e = st.emp[ei];
+    if (t.dataset.f === "name") {
+      const nn = t.value.trim();
+      if (!nn || (nn !== e.name && st.emp.some(x => x.name === nn))) { alert("Name ungültig oder doppelt"); render(); return; }
+      const old = e.name; e.name = nn;
+      Object.values(st.days).forEach(d => (d.seg||[]).forEach(s => { if (s.emp === old) s.emp = nn; }));
+    } else if (t.dataset.f === "role") {
+      e.role = t.value;
+    } else if (t.dataset.shift) {
+      if (!e.shifts) e.shifts = [];
+      if (t.checked) { if (!e.shifts.includes(t.dataset.shift)) e.shifts.push(t.dataset.shift); }
+      else e.shifts = e.shifts.filter(s => s !== t.dataset.shift);
+    }
+    save(); render(); return;
+  }
+
+  // Schichtplanung: Segmente & Maschinen-Job-Felder
+  const sr = t.closest("[data-si]");
+  const mc = t.closest("[data-m]");
+  if (sr && t.dataset.sf) {
+    const d = D(k), s = d.seg[+sr.dataset.si]; d.e = 1;
+    if (t.dataset.sf === "emp") s.emp = t.value;
+    else if (t.dataset.sf === "f") { s.f = nz(pt(t.value)); if (s.t <= s.f) s.t += 1440; }
+    else { let v = nz(pt(t.value)); if (v <= s.f) v += 1440; s.t = v; }
+    save(); render(); return;
+  }
+  if (mc && t.dataset.j) {
+    const mIdx = +mc.dataset.m;
+    const j = J(k, mIdx); D(k).e = 1;
+    j[t.dataset.j] = t.dataset.j === "rue" ? (t.checked ? 1 : 0) : t.value;
+    save(); render(); return;
+  }
+
+  // Auslastung & Aufgaben: Schichtkopf
+  if (t.dataset.as) {
+    const val = t.value;
+    st.auslastung.shift[t.dataset.as] = val;
+    if (t.dataset.as === "typ" && SHIFTS_DEF[val]) {
+      st.auslastung.shift.von = SHIFTS_DEF[val][1];
+      st.auslastung.shift.bis = SHIFTS_DEF[val][2];
+    }
+    save(); render(); return;
+  }
+
+  // Auslastung & Aufgaben: Block & Zeilen
+  if (t.dataset.af) {
+    const rowEl = t.closest("[data-ri]");
+    const blkEl = t.closest("[data-bi]");
+    if (!blkEl) return;
+    const bi = +blkEl.dataset.bi;
+    const b = st.auslastung.blocks[bi];
+    const val = t.type === "checkbox" ? t.checked : t.value;
+
+    if (rowEl) {
+      const ri = +rowEl.dataset.ri;
+      const r = b.rows[ri];
+      r[t.dataset.af] = val;
+      if (t.dataset.af === "mode") { r.n = ""; r.wk = null; r.fg = ""; }
+      savePinnedForMachine(b);
+      saveArticleProfile(b);
+      b.needsUpdate = true;
+    } else {
+      b[t.dataset.af] = val;
+      if (t.dataset.af === "name") {
+        const mIdx = M.indexOf(val);
+        if (mIdx >= 0) {
+          b.art = defaultModeFor(mIdx);
+          applyPinnedToBlock(b);
+          const ord = ordGet(mIdx);
+          if (ord && ord.artNr && !b.teil) {
+            b.teil = ord.artNr;
+            loadArticleProfileIntoBlock(b, ord.artNr);
+            applyPinnedToBlock(b);
+          }
+        }
+      } else if (t.dataset.af === "teil") {
+        const art = val.trim();
+        b.teil = art;
+        if (art) {
+          if (!st.auslastung.teile.includes(art)) { st.auslastung.teile.push(art); st.auslastung.teile.sort(); }
+          loadArticleProfileIntoBlock(b, art);
+          applyPinnedToBlock(b);
+        }
+      }
+      b.needsUpdate = true;
+    }
+    save(); render(); return;
+  }
+});
+
+render();
+</script>
+</body>
+</html>
