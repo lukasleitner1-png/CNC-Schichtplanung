@@ -301,6 +301,19 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--acc);outline-off
   .gr{grid-template-columns:130px 1fr}
   .gh{margin-left:140px}
 }
+
+/* iPhone/iPad (Home-Bildschirm-App): Notch & Statusleiste, Eingabefelder ohne Auto-Zoom */
+.topbar{padding-top:env(safe-area-inset-top)}
+.topbar-inner{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+.wrap{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+.footer-bar{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+.gauge{top:calc(52px + env(safe-area-inset-top))}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button,select,input,summary,label{touch-action:manipulation}
+@media (max-width:720px){.span2{grid-column:1/-1 !important}}
+@media (max-width:1024px),(pointer:coarse){
+  input,select,textarea,.wk select,.us,.fld input{font-size:16px !important}
+}
 </style>
 </head>
 <body>
