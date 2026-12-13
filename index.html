@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-title" content="CNC Planung">
 <meta name="mobile-web-app-capable" content="yes">
 <title>CNC Mechanik – Schichtplanung & Auslastung</title>
-<link rel="manifest" href="data:application/manifest+json,{'name':'CNC Schichtplanung','short_name':'CNC Plan','start_url':'.','display':'standalone','background_color':'#0b1220','theme_color':'#0064C8','icons':[{'src':'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect fill=%22%230064C8%22 width=%22100%22 height=%22100%22 rx=%2220%22/><text x=%2250%22 y=%2262%22 font-size=%2240%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22sans-serif%22 font-weight=%22bold%22>CNC</text></svg>','sizes':'any','type':'image/svg+xml'}]}">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
 <style>
 :root{
@@ -217,6 +216,7 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--acc);outline-off
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
 .span2{grid-column:span 2}
 .tv{min-height:38px;display:flex;align-items:center;gap:8px;font-family:var(--num);font-weight:600}
+.tv input[type=time]{min-width:0;flex:1 1 90px}
 .fld{position:relative}
 .fld input{padding-right:48px}
 .fld.wide input{padding-right:98px}
@@ -294,6 +294,9 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--acc);outline-off
   .block-head .del{grid-column:1/-1}
   .rowh{display:none}
   .arow{grid-template-columns:34px 1fr 1fr;padding:8px}
+  .arow > select[data-af=mode]{grid-column:1/3}
+  .arow > .res{grid-column:1/3;text-align:left}
+  .arow > .x{grid-column:3}
   .span2{grid-column:auto}
   .gr{grid-template-columns:130px 1fr}
   .gh{margin-left:140px}
@@ -343,9 +346,9 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--acc);outline-off
 </div>
 
 <footer class="footer-bar">
-  <span>Alle Ansichten sind live miteinander gekoppelt · Speicherung lokal im Browser</span>
+  <span>Alle Ansichten sind live miteinander gekoppelt · Speicherung lokal im Browser · v8</span>
   <div style="display:flex;gap:8px;align-items:center">
-    <span id="globalStatus" style="color:var(--ok)"></span>
+    <span id="backupInfo"></span><span id="globalStatus" style="color:var(--ok)"></span>
     <button type="button" class="btn s ghost" data-a="exportAll" title="Komplette Datenbank sichern">↓ Gesamt-Export</button>
     <button type="button" class="btn s ghost" data-a="importAll" title="Komplette Datenbank laden">↑ Gesamt-Import</button>
   </div>
@@ -358,6 +361,8 @@ select:focus,input:focus,textarea:focus{outline:2px solid var(--acc);outline-off
 const STORAGE_KEY = "cnc_mechanik_suite_v2";
 const OTHER_ACTIVITY = "__SONSTIGE__";
 
+/* ACHTUNG: Maschinen werden überall über ihren INDEX referenziert (Aufträge, Qualifikationen, Schichten).
+   Neue Maschinen nur am ENDE anhängen, nie einfügen/umsortieren/löschen – sonst verschieben sich gespeicherte Daten. */
 const M = [
   "CTX beta 800 - 1","CTX beta 800 - 2",
   "HQR - 1","HQR - 2","HQR - 3",
@@ -396,7 +401,7 @@ const VIEW_TITLES = {
 /* Hilfsfunktionen */
 const esc = s => String(s??"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const clean = v => String(v??"").replace(/['’\s]/g,"");
-const num = v => { const x = parseFloat(clean(v).replace(",",".")); return isFinite(x) ? x : 0; };
+const num = v => { let c = clean(v); if (c.includes(",")) c = c.replace(/\./g,"").replace(",","."); const x = parseFloat(c); return isFinite(x) ? x : 0; };
 const numI = v => { const c = clean(v); return /^\d{1,3}(\.\d{3})+$/.test(c) ? num(c.replace(/\./g,"")) : num(c); };
 const okNum = v => /^[\d.,]*$/.test(clean(v));
 const fm = (n, d=1) => Number(n||0).toLocaleString("de-DE",{maximumFractionDigits:d});
@@ -430,7 +435,7 @@ function decToMinSec(dec) {
 }
 function minSecToDec(m, s) {
   const dec = Math.max(0, num(m)) + Math.max(0, num(s)) / 60;
-  return dec > 0 ? String(Math.round(dec * 1000) / 1000).replace(".", ",") : "";
+  return dec > 0 ? String(Math.round(dec * 100000) / 100000).replace(".", ",") : "";
 }
 
 /* Standard-Datenmodell */
@@ -446,8 +451,8 @@ const newBlock = (mName="") => {
   };
 };
 
-let st = {
-  v: 6,
+const defaultState = () => ({
+  v: 7,
   emp: [
     {name:"Mitarbeiter 1", role:"Bediener", shifts:["Früh"], machines:{}},
     {name:"Mitarbeiter 2", role:"Bediener", shifts:["Spät"], machines:{}},
@@ -458,6 +463,7 @@ let st = {
   ],
   vz: 10,
   days: {},
+  articleUnmanned: {}, // { [artNr]: { mode:'none'|'h'|'full', h } }  Mannlos-Freigabe je Artikel
   orders: {},        // { [mIdx]: { status, total, good, mpp, scrap, setup, vz, artNr, order, note, finishAt, nextSame, nextOrder, nextArtNr, nextTotal, nextMpp, nextSetup } }
   articleProfiles: {}, // { [artNr]: { mName, wz, art, zyk, zu, wg, rows } }
   machinePinned: {},   // { [mName]: [ { task, min, unit, mode, n, ml, wk, fg, pinned:true } ] }
@@ -471,47 +477,84 @@ let st = {
     teile: [],
     blocks: [newBlock()]
   }
-};
+});
 
-// Migration & Laden (abgesichert gegen ältere oder unvollständige Speicherstände)
-try {
-  const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("schicht_cnc_v1");
-  if (raw) {
-    const loaded = JSON.parse(raw);
-    if (loaded && typeof loaded === "object") {
-      if (Array.isArray(loaded.emp)) {
-        if (typeof loaded.emp[0] === "string") {
-          loaded.emp = loaded.emp.map(n => ({name:n, role:"Bediener", shifts:["Früh","Spät","Normal","Nacht"], machines:{}}));
-        }
-        st.emp = loaded.emp;
-      }
-      if (loaded.vz != null) st.vz = loaded.vz;
-      if (loaded.days && typeof loaded.days === "object") st.days = loaded.days;
-      if (loaded.orders && typeof loaded.orders === "object") st.orders = loaded.orders;
-      if (loaded.articleProfiles && typeof loaded.articleProfiles === "object") st.articleProfiles = loaded.articleProfiles;
-      if (loaded.machinePinned && typeof loaded.machinePinned === "object") st.machinePinned = loaded.machinePinned;
-      if (loaded.auslastung && typeof loaded.auslastung === "object") {
-        st.auslastung.shift = Object.assign(st.auslastung.shift, loaded.auslastung.shift || {});
-        if (Array.isArray(loaded.auslastung.tasks)) st.auslastung.tasks = loaded.auslastung.tasks;
-        if (Array.isArray(loaded.auslastung.teile)) st.auslastung.teile = loaded.auslastung.teile;
-        if (Array.isArray(loaded.auslastung.blocks) && loaded.auslastung.blocks.length) {
-          st.auslastung.blocks = loaded.auslastung.blocks.map(b => Object.assign(newBlock(), b, {
-            rows: Array.isArray(b.rows) && b.rows.length ? b.rows : [newRow(false)]
-          }));
-        }
-      }
+/* Gemeinsame, abgesicherte Übernahme von gespeicherten Daten (Laden aus localStorage UND Import) */
+function applyLoaded(target, loaded) {
+  if (!loaded || typeof loaded !== "object") return target;
+  if (Array.isArray(loaded.emp)) {
+    if (typeof loaded.emp[0] === "string") {
+      loaded.emp = loaded.emp.map(n => ({name:n, role:"Bediener", shifts:["Früh","Spät","Normal","Nacht"], machines:{}}));
+    }
+    target.emp = loaded.emp.filter(e => e && typeof e === "object" && e.name);
+  }
+  if (loaded.vz != null) target.vz = loaded.vz;
+  if (loaded.days && typeof loaded.days === "object") target.days = loaded.days;
+  if (loaded.orders && typeof loaded.orders === "object") target.orders = loaded.orders;
+  if (loaded.articleUnmanned && typeof loaded.articleUnmanned === "object") target.articleUnmanned = loaded.articleUnmanned;
+  if (loaded.articleProfiles && typeof loaded.articleProfiles === "object") target.articleProfiles = loaded.articleProfiles;
+  if (loaded.machinePinned && typeof loaded.machinePinned === "object") target.machinePinned = loaded.machinePinned;
+  const la = loaded.auslastung;
+  if (la && typeof la === "object") {
+    target.auslastung.shift = Object.assign(target.auslastung.shift, la.shift || {});
+    if (Array.isArray(la.tasks)) target.auslastung.tasks = la.tasks;
+    if (Array.isArray(la.teile)) target.auslastung.teile = la.teile;
+    if (Array.isArray(la.blocks) && la.blocks.length) {
+      target.auslastung.blocks = la.blocks.filter(b => b && typeof b === "object").map(b => Object.assign(newBlock(), b, {
+        rows: Array.isArray(b.rows) && b.rows.length ? b.rows : [newRow(false)]
+      }));
+      if (!target.auslastung.blocks.length) target.auslastung.blocks = [newBlock()];
     }
   }
+  target.emp.forEach(e => { if (!e.machines) e.machines = {}; if (!Array.isArray(e.shifts)) e.shifts = ["Früh"]; });
+  // Änderungs-Baseline neu setzen (Hash-Format kann sich zwischen Versionen ändern)
+  target.auslastung.blocks.forEach(b => { b.syncedHash = computeBlockHash(b); delete b.needsUpdate; });
+  return target;
+}
+
+let st = defaultState();
+try {
+  const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("schicht_cnc_v1");
+  if (raw) applyLoaded(st, JSON.parse(raw));
 } catch(e){ console.warn("Speicherstand konnte nicht geladen werden:", e); }
 if (!Array.isArray(st.emp)) st.emp = [];
-st.emp.forEach(e => { if (!e.machines) e.machines = {}; if (!Array.isArray(e.shifts)) e.shifts = ["Früh"]; });
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){}
 
-const save = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(st)); } catch(e){} };
+const fcCache = new Map();
+const BACKUP_KEY = "cnc_mechanik_last_export";
+function flashStatus(txt, bad) {
+  const gs = document.getElementById("globalStatus"); if (!gs) return;
+  gs.style.color = bad ? "var(--bad)" : "var(--ok)"; gs.textContent = txt;
+  clearTimeout(flashStatus.t); flashStatus.t = setTimeout(() => gs.textContent = "", bad ? 12000 : 4000);
+}
+const save = () => {
+  fcCache.clear();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(st)); }
+  catch(e){ flashStatus("⚠ Speichern im Browser fehlgeschlagen – bitte sofort „Gesamt-Export“ nutzen!", true); }
+};
+function updateBackupInfo() {
+  const el = document.getElementById("backupInfo"); if (!el) return;
+  let last = 0; try { last = +localStorage.getItem(BACKUP_KEY) || 0; } catch(e){}
+  const days = last ? Math.floor((Date.now() - last) / 864e5) : null;
+  const old = days === null || days >= 7;
+  el.style.color = old ? "var(--warn)" : "var(--mut)";
+  el.textContent = days === null ? "⚠ Noch kein Backup exportiert" : days === 0 ? "Backup: heute" : `${old ? "⚠ " : ""}Letztes Backup: vor ${days} Tag${days===1?"":"en"}`;
+}
 
 /* ============================================================
    AUFTRÄGE & LAUFZEIT-BERECHNUNG
    ============================================================ */
 const ordGet = m => st.orders[m] || null;
+/* Betriebsart: manuelle Maschinen sind fest manuell; robotisierte können pro Auftrag "von Hand" bedient werden */
+const machArt = m => {
+  if (defaultModeFor(m) === "hand") return "hand";
+  const o = ordGet(m); if (o) return o.art === "hand" ? "hand" : "robot";
+  const blk = st.auslastung.blocks.find(b => b.name === M[m]);
+  return blk && blk.art === "hand" ? "hand" : "robot";
+};
+const blkArt = b => { const i = M.indexOf(b.name); return i >= 0 ? machArt(i) : b.art; };
+const unmH = d => d.unmMode === "full" ? Infinity : d.unmMode === "h" ? Math.max(0, num(d.unmH)) : 0;
+const unmTxt = d => d.unmMode === "full" ? "mannlos: komplett" : d.unmMode === "h" && num(d.unmH) > 0 ? "mannlos bis " + fm(num(d.unmH)) + " h" : "mannlos: nein";
 const ordSet = (m, o) => { if (o === null) delete st.orders[m]; else st.orders[m] = o; };
 const vzOf = d => d && d.vz !== "" && d.vz != null ? num(d.vz) : st.vz;
 const runMin = (d, status) => Math.max(0, num(d.total) - num(d.good) - num(d.scrap)) * num(d.mpp) * (1 + vzOf(d)/100) + (status === STA[1] ? num(d.setup)*60 : 0);
@@ -520,9 +563,124 @@ const overlap = (m, a, b) => { const d = ordGet(m); if (!d) return 0; const s = 
 const need = (k, m) => overlap(m, at(k, WS), at(k, WE));
 const stCls = m => {
   const d = ordGet(m); if (!d) return "st-none";
-  const remain = Math.max(0, Math.round((finOf(d) - Date.now())/60000));
-  return d.status === STA[2] ? "st-bad" : d.status === STA[1] ? "st-blue" : remain < 1440 ? "st-warn" : "st-ok";
+  if (d.status === STA[2]) return "st-bad";
+  if (d.status === STA[1]) return "st-blue";
+  const fc = fcOf(m);
+  if (!fc || !fc.fin) return "st-bad";
+  return Math.max(0, Math.round((fc.fin - Date.now())/60000)) < 1440 ? "st-warn" : "st-ok";
 };
+
+/* ============================================================
+   FERTIGSTELLUNGS-PROGNOSE aus der Mitarbeiter-Einteilung
+   - manuell: läuft nur in eingeteilten Segmenten (Zyklus < Pause -> Stillstand in der Pause)
+   - robotisiert: läuft mit Personal; ohne Personal nur so lange wie die Mannlos-Freigabe erlaubt
+   - Rüsten: einmal pro Auftrag, nur in Segmenten eines Einrichters
+   ============================================================ */
+const fcOf = m => { if (!fcCache.has(m)) { let r = null; try { r = forecast(m); } catch(e){ console.error(e); } fcCache.set(m, r); } return fcCache.get(m); };
+
+function planDay(k) {
+  const d = st.days[k];
+  if (d && (d.e || (Array.isArray(d.seg) && d.seg.length))) return G(k);
+  if (isW(k)) {   // Arbeitstag ohne eigene Daten: wie die Planung "vom letzten Arbeitstag übernehmen"
+    let p = k;
+    for (let i = 0; i < 60; i++) { p = add(p, -1); if (isW(p) && st.days[p] && Array.isArray(st.days[p].seg) && st.days[p].seg.length) return G(p); }
+  }
+  return G(k);
+}
+
+function staffedBlocks(m, from, to) {
+  const segs = [], pts = new Set();
+  for (let k = add(kd(new Date(from)), -1); k <= add(kd(new Date(to)), 1); k = add(k, 1)) {
+    planDay(k).seg.forEach(s => {
+      if (s.m !== m || !s.emp) return;
+      const a = at(k, s.f), b = at(k, Math.min(s.t, WE));
+      if (b <= a) return;
+      const e = st.emp.find(x => x.name === s.emp);
+      segs.push({a, b, ein: !!e && e.role === "Einrichter"}); pts.add(a); pts.add(b);
+    });
+  }
+  const P = [...pts].sort((x, y) => x - y), out = [];
+  for (let i = 0; i + 1 < P.length; i++) {
+    const cov = segs.filter(x => x.a <= P[i] && x.b >= P[i+1]);
+    if (cov.length) out.push({a:P[i], b:P[i+1], ein: cov.some(x => x.ein)});
+  }
+  return out;
+}
+
+function forecast(m) {
+  const d = ordGet(m); if (!d) return null;
+  const now = Date.now(), t0 = Math.min(now, d.updatedAt || now);
+  if (d.status === STA[2]) return {fin:null, reason:"Störung", runs:[], ideal:null, delay:null};
+  let setup = d.status === STA[1] ? num(d.setup) * 60 : 0;
+  const run0 = Math.max(0, num(d.total) - num(d.good) - num(d.scrap)) * num(d.mpp) * (1 + vzOf(d)/100);
+  const ideal = t0 + (setup + run0) * 60000;
+  if (setup <= 0 && run0 <= 0) return {fin:t0, ideal, delay:0, runs:[], runningNow:false, reason:""};
+  const robot = machArt(m) === "robot";
+  const U = robot ? unmH(d) : 0;
+  const Z = num(d.mpp), pause = Math.max(0, num(st.auslastung.shift.pause));
+  const blocks = staffedBlocks(m, t0 - 3*864e5, now + 28*864e5);
+  // zusammenhängende Einsätze ("Stints"): Pausenabzug nur bei manuellen Maschinen mit Zyklus < Pause (1 Pause je ~8 h)
+  for (let i0 = 0; i0 < blocks.length;) {
+    let j = i0; while (j + 1 < blocks.length && blocks[j+1].a === blocks[j].b) j++;
+    const L = (blocks[j].b - blocks[i0].a) / 60000; let f = 1;
+    if (!robot && Z < pause && L > 0) { const p = L >= 240 ? Math.max(1, Math.round(L/480)) : 0; f = Math.max(0, (L - p*pause)/L); }
+    for (let q = i0; q <= j; q++) { blocks[q].f = f; blocks[q].last = q === j; }
+    i0 = j + 1;
+  }
+  const tl = [];
+  if (U === Infinity) tl.push({k:"unm", a:-Infinity, b: blocks.length ? blocks[0].a : Infinity});
+  blocks.forEach((bl, i) => {
+    tl.push({k:"staff", ...bl});
+    if (robot && U > 0 && bl.last) {
+      const nx = blocks[i+1], u1 = Math.min(nx ? nx.a : Infinity, U === Infinity ? Infinity : bl.b + U*3600000);
+      if (u1 > bl.b) tl.push({k:"unm", a:bl.b, b:u1});
+    }
+  });
+  const runs = []; let fin = null, run = run0;
+  for (const x of tl) {
+    let a = Math.max(x.a, t0); const b = x.b;
+    if (!(b > a)) continue;
+    if (x.k === "staff") {
+      if (setup > 0) {
+        if (!x.ein) continue;
+        const need = setup * 60000;
+        if (b - a <= need) {
+          runs.push({a, b, kind:"setup"}); setup -= (b - a) / 60000;
+          if (setup <= 1e-9) { setup = 0; if (run <= 0) { fin = b; break; } }
+          continue;
+        }
+        runs.push({a, b:a+need, kind:"setup"}); a += need; setup = 0;
+      }
+      const f = x.f == null ? 1 : x.f, cap = (b - a) / 60000 * f;
+      if (cap >= run) { const e = a + (f > 0 ? run / f : 0) * 60000; runs.push({a, b:e, kind:"run"}); fin = e; break; }
+      if (f > 0) runs.push({a, b, kind:"run"});
+      run -= cap;
+    } else {
+      if (setup > 0) continue;
+      const cap = (b - a) / 60000;
+      if (cap >= run) { const e = a + run * 60000; runs.push({a, b:e, kind:"unm"}); fin = e; break; }
+      runs.push({a, b, kind:"unm"}); run -= cap;
+    }
+  }
+  return {fin, ideal, delay: fin == null ? null : Math.max(0, fin - ideal), runs, runningNow: runs.some(r => r.a <= now && r.b > now), reason: fin == null ? "horizon" : ""};
+}
+
+function fcLine(m, fc, overloaded) {
+  const d = ordGet(m); if (!d || !fc) return "";
+  const now = Date.now(), robot = machArt(m) === "robot";
+  let main, cls = "hint";
+  if (fc.reason === "Störung") { main = "Störung – keine Prognose"; cls = "bd"; }
+  else if (!fc.fin) { main = "⚠ Nicht fertig innerhalb von 28 Tagen – zu wenig Besetzung eingeteilt"; cls = "bd"; }
+  else {
+    main = `Fertig voraussichtlich ${fdt(fc.fin)} · Rest ${hm((fc.fin - now)/60000)}`;
+    if (fc.delay >= 15*60000) { main += ` · ⚠ +${hm(fc.delay/60000)} wegen Besetzung (Dauerlauf: ${fdt(fc.ideal)})`; cls = "wn"; }
+    if (fc.fin <= now) { main += " · ⚠ Laufzeit abgelaufen – Auftrag aktualisieren"; cls = "wn"; }
+    else if (!fc.runningNow) main += " · Maschine steht aktuell (nicht besetzt)";
+  }
+  const extra = [esc(d.status||STA[0]), robot ? esc(unmTxt(d)) : "manuell" + (defaultModeFor(m) === "robot" ? " (von Hand)" : "")];
+  if (overloaded) extra.push("⚠ Besetzung überlastet – Prognose optimistisch");
+  return `<span class="${cls}">${main}</span> <span class="hint">· ${extra.join(" · ")}</span>`;
+}
 
 /* ============================================================
    AUSLASTUNGS-RECHENKERN (Einzel-Aufgaben & Pinned-Tasks)
@@ -541,8 +699,8 @@ const mltMin = b => clean(b.mlt) !== "" ? Math.max(0, num(b.mlt)) * (b.mu === "m
 const autoStk = b => zykMin(b) > 0 ? Math.floor(ltMin(b) / zykMin(b) + 1e-9) : 0;
 const autoMs = b => zykMin(b) > 0 ? Math.floor(mltMin(b) / zykMin(b) + 1e-9) : 0;
 const effStk = b => numI(b.stk) > 0 ? numI(b.stk) : autoStk(b);
-const effMs = b => b.art !== "robot" ? 0 : (numI(b.ms) > 0 ? numI(b.ms) : autoMs(b));
-const effML = (r, b) => r.ml == null ? b.art === "robot" : !!r.ml;
+const effMs = b => blkArt(b) !== "robot" ? 0 : (numI(b.ms) > 0 ? numI(b.ms) : autoMs(b));
+const effML = (r, b) => r.ml == null ? blkArt(b) === "robot" : !!r.ml;
 const inclMs = (r, b) => effML(r, b) && (r.mode === "teil" || r.mode === "int") && effMs(b) > 0;
 const defaultWk = r => {
   const nm = (r.task||"").toLowerCase();
@@ -567,7 +725,7 @@ function rowMin(r, b) {
   const base = Math.max(0, effStk(b)) + (inclMs(r, b) ? effMs(b) : 0);
   if (r.mode === "teil") return t * base;
   if (r.mode === "int") return n >= 1 ? t * base / n : 0;
-  return t * n;
+  return t * (n > 0 ? n : 1);
 }
 const blockTime = b => b.rows.reduce((s, r) => s + rowMin(r, b), 0);
 
@@ -585,14 +743,13 @@ function applyPinnedToBlock(b) {
   if (!pinnedList.length) return;
   // Entferne leere Dummy-Zeilen wenn Pinned-Aufgaben eingefügt werden
   if (b.rows.every(r => !r.task)) b.rows = [];
+  const toAdd = [];
   pinnedList.forEach(p => {
     const existing = b.rows.find(r => r.task === p.task);
-    if (existing) {
-      existing.pinned = true;
-    } else {
-      b.rows.unshift(cloneRow({...p, pinned:true}));
-    }
+    if (existing) existing.pinned = true;
+    else toAdd.push(cloneRow({...p, pinned:true}));
   });
+  b.rows = [...toAdd, ...b.rows];
   if (!b.rows.length) b.rows.push(newRow(false));
 }
 
@@ -631,10 +788,13 @@ function loadArticleProfileIntoBlock(b, artNr) {
 /* Live-Kopplung: Aufträge <-> Auslastung & Aufgaben <-> Schichtplanung */
 function computeBlockHash(b) {
   return JSON.stringify({
-    name: b.name, teil: b.teil, art: b.art, zyk: b.zyk, zu: b.zu,
+    name: b.name, teil: b.teil, art: b.art, zyk: b.zyk, zu: b.zu, wg: b.wg, stk: b.stk,
+    lt: b.lt, lu: b.lu, mlt: b.mlt, mu: b.mu, ms: b.ms,
     rows: b.rows.map(r => ({t:r.task, m:r.min, u:r.unit, md:r.mode, n:r.n, ml:r.ml, p:r.pinned}))
   });
 }
+
+const blockDirty = b => !!b.syncedHash && computeBlockHash(b) !== b.syncedHash;
 
 function getMachineTaskSummary(mIdx, segHours = 8) {
   const mName = M[mIdx];
@@ -652,11 +812,11 @@ function getMachineTaskSummary(mIdx, segHours = 8) {
     } else if ((blk.teil || "").trim() !== ord.artNr.trim()) {
       needsUpdate = true;
       updateReason = `Artikelwechsel (${blk.teil || "leer"} → ${ord.artNr})`;
-    } else if (blk.needsUpdate) {
+    } else if (blockDirty(blk)) {
       needsUpdate = true;
       updateReason = "Aufgaben wurden geändert";
     }
-  } else if (blk && blk.needsUpdate) {
+  } else if (blk && blockDirty(blk)) {
     needsUpdate = true;
     updateReason = "Aufgaben wurden geändert";
   }
@@ -721,14 +881,14 @@ function syncMachineFromOrder(mIdx) {
       loadArticleProfileIntoBlock(blk, newArt);
       applyPinnedToBlock(blk);
     }
-    if (ord.mpp > 0) {
+    if (ord.mpp > 0 && (clean(blk.zyk) === "" || (newArt && newArt !== oldArt))) {
       blk.zyk = String(ord.mpp).replace(".", ",");
       blk.zu = "min";
     }
+    blk.art = machArt(mIdx);
     blk.syncedArtNr = newArt;
     blk.syncedOrder = ord.order || "";
   }
-  blk.needsUpdate = false;
   blk.syncedHash = computeBlockHash(blk);
   save();
 }
@@ -744,7 +904,7 @@ const Jg = (k, m) => {
   const savedJ = G(k).job[m];
   const blk = st.auslastung.blocks.find(b => b.name === M[m]);
   return {
-    art: savedJ?.art || (blk?.art) || base.art,
+    art: machArt(m),
     rue: savedJ?.rue !== undefined ? savedJ.rue : base.rue
   };
 };
@@ -839,6 +999,7 @@ function planView() {
     </div>` : "";
 
   // Auslastungsbalken pro Mitarbeiter (aus gekoppelten Maschinen-Aufgaben)
+  const loadPct = {};
   const load = st.emp.map(e => {
     const sg = ds.filter(s => s.emp === e.name);
     const h = sg.reduce((a, s) => a + hrs(s), 0);
@@ -855,11 +1016,11 @@ function planView() {
         // Fallback falls noch keine Aufgaben eingetragen sind: manuell 120 min, robotisiert 45 min pro 8h
         mWork = (j.art === "hand" ? 120 : 45) * (hrs(s) / 8);
       }
-      if (j.rue) mWork += 45 * (hrs(s) / 8);
       workMin += mWork;
     });
 
     const pct = availShiftMin > 0 ? (workMin / availShiftMin) * 100 : 0;
+    loadPct[e.name] = pct;
     const c = pct > 100 ? "bd" : pct > 90 ? "wn" : "ok";
     const statusTxt = ms === 0 ? "Frei" : pct > 100 ? "Überlastet!" : pct > 90 ? "Knapp" : "Machbar";
 
@@ -878,13 +1039,13 @@ function planView() {
     const sg = ds.map((s, i) => [s, i]).filter(([s]) => s.m === m);
     const h = sg.reduce((a, [s]) => a + hrs(s), 0);
     const un = sg.some(([s]) => !s.emp);
+    const over = sg.some(([s]) => s.emp && (loadPct[s.emp] || 0) > 100);
     const ord = ordGet(m);
     const info = getMachineTaskSummary(m, 8);
 
     let ordHtml = "";
     if (ord) {
-      const fin = finOf(ord), remain = Math.max(0, Math.round((fin - Date.now())/60000));
-      const nd = need(k, m), gap = nd - h, c = nd <= 0 ? "" : gap > .05 ? "bd" : "ok";
+      const fc = fcOf(m), nd = need(k, m);
       const nextInfo = ord.nextSame === "same"
         ? `<span class="badge ok" style="margin-left:6px">Folgeauftrag: Gleicher Artikel (kein Rüsten)</span>`
         : ord.nextSame === "new"
@@ -892,8 +1053,8 @@ function planView() {
           : "";
       ordHtml = `<div class="ol">
         <b>${esc(ord.order ? "Auftrag " + ord.order : "Auftrag")}</b>${ord.artNr ? " · Art. <b>" + esc(ord.artNr) + "</b>" : ""}${nextInfo}<br>
-        <span class="hint">Rest ${hm(remain)} · fertig ${fdt(fin)} · ${esc(ord.status||STA[0])}</span><br>
-        <span class="${c}"><b>Bedarf ${fm(nd)} h · geplant ${fm(h)} h${gap > .05 ? " · fehlen " + fm(gap) + " h" : ""}</b></span>
+        ${fcLine(m, fc, over)}<br>
+        <span class="hint">Tag: Dauerlauf-Bedarf ${fm(nd)} h · für diese Maschine eingeteilt ${fm(h)} h</span>
       </div>`;
     }
 
@@ -939,15 +1100,12 @@ function planView() {
       ${ordHtml}
       <div class="md">
         <div>
-          <label>Betriebsart</label>
-          <select data-j="art">
-            <option value="hand"${j.art==="hand"?" selected":""}>Manuell</option>
-            <option value="robot"${j.art==="robot"?" selected":""}>Robotisiert</option>
-          </select>
+          <label>Betriebsart (aus Auftrag)</label>
+          <div style="min-height:38px;display:flex;align-items:center;font-weight:600">${j.art==="hand"?"Manuell":"Robotisiert"}</div>
         </div>
         <div style="padding-bottom:6px">
           <label style="display:flex;align-items:center;gap:7px;color:var(--ink);cursor:pointer;font-weight:600">
-            <input type="checkbox" data-j="rue"${j.rue?" checked":""} style="width:18px;height:18px;accent-color:var(--acc)"> Rüsten erforderlich
+            <input type="checkbox" data-j="rue"${j.rue?" checked":""} style="width:18px;height:18px;accent-color:var(--acc)"> Einrichter nötig (Rüsten)
           </label>
         </div>
         <div style="text-align:right;font-size:13px;color:var(--mut);padding-bottom:6px">
@@ -1001,6 +1159,7 @@ function auslastungView() {
   const blocksHtml = A.blocks.map((b, bi) => {
     const isOther = b.name === OTHER_ACTIVITY;
     const bs = blockTime(b);
+    const ba = blkArt(b), mi0 = M.indexOf(b.name), manualMach = mi0 >= 0 && defaultModeFor(mi0) === "hand";
     const zk = zykMin(b), as = autoStk(b), given = numI(b.stk);
 
     // Hinweise zum Block
@@ -1010,7 +1169,7 @@ function auslastungView() {
         if (given > 0 && as > 0 && as !== given) hints.push(`Eingetragene Stückzahl gilt (Laufzeit ÷ Zykluszeit ergäbe ${as} Stk)`);
         else if (given <= 0) hints.push(`Stückzahl automatisch: ${fm2(ltMin(b))} min ÷ ${fm2(zk)} min = ${as} Stk`);
       }
-      if (b.art === "robot" && numI(b.ms) <= 0 && mltMin(b) > 0 && zk > 0) {
+      if (blkArt(b) === "robot" && numI(b.ms) <= 0 && mltMin(b) > 0 && zk > 0) {
         hints.push(`Mannlos: ${fm2(mltMin(b))} min ÷ ${fm2(zk)} min = ${autoMs(b)} Stk`);
       }
     }
@@ -1054,10 +1213,10 @@ function auslastungView() {
           ${MODES.map(([k, l]) => `<option value="${k}"${k===r.mode?" selected":""}>${l}</option>`).join("")}
         </select>
         <div>${pm}</div>
-        <span class="res">${fm2(mVal)} min</span>
+        <span class="res">${fm2(mVal)} min${r.task && r.mode === "int" && numI(r.n) < 1 ? ` <span class="bd" title="Intervall fehlt – Zeile wird nicht gerechnet">⚠</span>` : ""}</span>
         <button type="button" class="x" data-a="delARow" title="Aufgabe entfernen">✕</button>
         ${wkSel}
-        ${(!isOther && b.art==="robot" && (r.mode==="teil"||r.mode==="int") && effMs(b)>0)
+        ${(!isOther && blkArt(b)==="robot" && (r.mode==="teil"||r.mode==="int") && effMs(b)>0)
           ? `<label class="mn"><input type="checkbox" data-af="ml"${effML(r,b)?" checked":""}> inkl. mannlos gefertigte Teile (${effMs(b)} Stk)</label>`
           : ""}
       </div>`;
@@ -1089,9 +1248,9 @@ function auslastungView() {
       <div class="bh2">
         <div>
           <label>Betriebsart</label>
-          <select data-af="art">
-            <option value="hand"${b.art!=="robot"?" selected":""}>Manuell</option>
-            <option value="robot"${b.art==="robot"?" selected":""}>Robotisiert</option>
+          <select data-af="art"${manualMach?" disabled":""}>
+            <option value="hand"${ba!=="robot"?" selected":""}>Manuell / von Hand</option>
+            <option value="robot"${ba==="robot"?" selected":""}${manualMach?" disabled":""}>Robotisiert</option>
           </select>
         </div>
         <div>
@@ -1112,7 +1271,7 @@ function auslastungView() {
             <select class="us" data-af="lu"><option value="h"${b.lu!=="min"?" selected":""}>h</option><option value="min"${b.lu==="min"?" selected":""}>min</option></select>
           </div>
         </div>
-        ${b.art === "robot" ? `
+        ${ba === "robot" ? `
         <div>
           <label>Mannlose Laufzeit (Vorschicht)</label>
           <div class="fld">
@@ -1216,7 +1375,7 @@ function auslastungView() {
     </section>
 
     <section class="card">
-      <details>
+      <details class="tasks-box"${cur.tasksOpen ? " open" : ""}>
         <summary style="cursor:pointer;font-weight:700">Aufgaben-Auswahlliste verwalten</summary>
         <div class="tools" style="margin-top:10px">
           <input type="text" id="newTaskInput" placeholder="Neue Aufgabe (z. B. Entgraten, Lasern…)" style="max-width:280px">
@@ -1234,7 +1393,7 @@ function runSimulation() {
   const dur = shiftDur();
   const f = 1 / (1 - Math.min(.9, Math.max(0, num(st.auslastung.shift.puffer))/100));
   const pause = Math.max(0, num(st.auslastung.shift.pause));
-  const machines = [], E = [];
+  const machines = [], E = [], skipped = [];
   const seg = (a, t0, t1, k, l, mi) => { if (t1 > t0 + 1e-9) a.push(mi == null ? {t0,t1,k,l} : {t0,t1,k,l,mi}); };
   const addPool = (m, task, x) => { if (!(x > 0)) return; m.pool += x; const it = m.pl.find(z => z.task === task); if (it) it.rem += x; else m.pl.push({task, rem:x}); };
 
@@ -1242,9 +1401,9 @@ function runSimulation() {
     if (b.name === OTHER_ACTIVITY) return;
     const lab = b.name || ("Block " + (bi+1));
     const Z = zykMin(b), cap = effStk(b);
-    if (!(Z > 0) || !(cap > 0)) return;
+    if (!(Z > 0) || !(cap > 0)) { skipped.push(lab + (b.rows.some(r => r.task) ? "" : " (leer)")); return; }
     const m = {
-      i: machines.length, bi, lab, Z, cap, robot: b.art === "robot",
+      i: machines.length, bi, lab, Z, cap, robot: blkArt(b) === "robot",
       w: clean(b.wg) === "" ? 0.5 : Math.max(0, num(b.wg)),
       runCap: ltMin(b), parts: 0, run: 0, ph: "", since: 0, tEnd: 0,
       H: 0, pool: 0, svc: [], soft: [], hard: [], rel: 0, wait: 0, late: 0,
@@ -1261,7 +1420,7 @@ function runSimulation() {
         else { m.ppi.push({task:r.task, t}); }
         addPool(m, r.task, t * ms);
       } else if (r.mode === "fix") {
-        addPool(m, r.task, t * n);
+        addPool(m, r.task, t * (n > 0 ? n : 1));
       } else if (n > 0) {
         m.svc.push({t, iv:n, hard:wk==="hart", fg:Math.max(0, num(r.fg))/(r.unit==="s"?60:1), next:n, label:r.task});
         if (ms) addPool(m, r.task, t * ms / n);
@@ -1294,10 +1453,11 @@ function runSimulation() {
   const complete = m => {
     const tc = m.tEnd; m.parts++; m.run += m.Z;
     m.ppi.forEach(x => addPool(m, x.task, x.t));
-    if (m.rel > 0) { m.hard.push({t:m.rel, label:"Freigabemessung"}); m.rel = 0; }
+    const fin = m.parts >= m.cap;
+    if (m.rel > 0) { if (!fin) m.hard.push({t:m.rel, label:"Freigabemessung"}); m.rel = 0; }
     m.svc.forEach(s => {
       while (!s.pend && m.parts >= s.next - 1e-9) {
-        if (s.hard) { m.hard.push({t:s.t, label:s.label, s}); s.pend = true; }
+        if (s.hard) { if (!fin) { m.hard.push({t:s.t, label:s.label, s}); s.pend = true; } else s.next += s.iv; }
         else { m.soft.push({t:s.t, label:s.label, due:tc}); s.next += s.iv; }
       }
     });
@@ -1363,12 +1523,16 @@ function runSimulation() {
   }
   advance(dur);
   machines.forEach(m => { if (m.ph === "need" || m.ph === "block") waitSeg(m, dur); m.rest = m.pool + m.soft.reduce((s, j) => s + j.t, 0) + m.hard.reduce((s, j) => s + j.t, 0); });
-  return {dur, machines, E};
+  return {dur, machines, E, skipped};
 }
+
+const simKey = () => JSON.stringify([st.auslastung.shift, st.auslastung.blocks.map(b => ({...b, syncedHash:0, needsUpdate:0}))]);
 
 function renderSimHtml(R) {
   const {dur, machines, E} = R;
-  if (!machines.length) return `<p class="hint">Bitte mindestens eine Maschine mit Zykluszeit oder eine sonstige Tätigkeit eintragen.</p>`;
+  const skipNote = (R.skipped && R.skipped.length) ? `<p class="hint bd">Nicht berücksichtigt (Zykluszeit oder Stückzahl fehlt): ${R.skipped.map(esc).join(", ")}</p>` : "";
+  const stale = cur.lastPlanKey !== undefined && cur.lastPlanKey !== simKey() ? `<p class="hint wn"><b>⚠ Eingaben wurden seit der Berechnung geändert – Ergebnis ist veraltet.</b> Bitte „Ablaufplan berechnen“ erneut drücken.</p>` : "";
+  if (!machines.length) return skipNote + `<p class="hint">Bitte mindestens eine Maschine mit Zykluszeit oder eine sonstige Tätigkeit eintragen.</p>`;
   const PX = {1:1.5, 2:2.8, 3:4.5, 4:7}[cur.planZoom] || 2.8;
   const L = 140, empH = 32, rh = 24, top = 22, H = top + empH + machines.length * rh + 8, Wc = Math.round(dur * PX) + 16;
   const sx = t => 8 + Math.min(t, dur) * PX, yM = i => top + empH + i * rh;
@@ -1416,7 +1580,7 @@ function renderSimHtml(R) {
     <td class="${m.parts < m.cap || m.rest > 0.5 ? "bd" : "ok"}">${m.parts < m.cap || m.rest > 0.5 ? "⚠ Rückstand" : "✓ Machbar"}</td>
   </tr>`).join("");
 
-  return `<div class="pdet" id="simDet">Balken antippen für Details zu Uhrzeit &amp; Tätigkeit.</div>
+  return stale + skipNote + `<div class="pdet" id="simDet">Balken antippen für Details zu Uhrzeit &amp; Tätigkeit.</div>
     <div class="glayout">${labSvg}<div class="gwrap">${g}</div></div>
     <table class="mt"><thead><tr><th>Maschine / Tätigkeit</th><th>Ziel</th><th>Geschafft</th><th>Wartezeit</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -1430,10 +1594,20 @@ function ordersView() {
     const msCur = decToMinSec(d.mpp);
     const msNext = decToMinSec(d.nextMpp);
     const hasNextData = d.nextSame && d.nextSame !== "none";
+    const unm = d.unmMode ? {mode:d.unmMode, h:d.unmH} : (st.articleUnmanned[d.artNr] ? {mode:st.articleUnmanned[d.artNr].mode||"none", h:st.articleUnmanned[d.artNr].h} : {mode:"none", h:""});
 
     return `<h2>${esc(M[m])} – Auftrag bearbeiten</h2>
       <div class="card">
         <div class="fr"><label>Status</label><select id="o_status">${STA.map(s => `<option${(d.status||STA[0])===s?" selected":""}>${s}</option>`).join("")}</select></div>
+        ${defaultModeFor(m) === "hand"
+          ? `<div class="fr"><label>Betriebsart</label><div class="hint" style="margin:0">Manuell – läuft nur, wenn jemand eingeteilt ist</div></div>`
+          : `<div class="fr"><label>Betriebsart</label><select id="o_art"><option value="">Robotisiert</option><option value="hand"${d.art==="hand"?" selected":""}>Von Hand bedient (nicht robotisiert)</option></select></div>
+        <div class="fr"><label>Mannlos-Freigabe (gilt für den Artikel)</label>
+          <div class="time-conv-sub">
+            <select id="o_unmMode"><option value="none"${unm.mode==="none"?" selected":""}>keine – nur mit Personal</option><option value="h"${unm.mode==="h"?" selected":""}>bis … Stunden ohne Personal</option><option value="full"${unm.mode==="full"?" selected":""}>komplett ohne Personal</option></select>
+            <input id="o_unmH" type="text" inputmode="decimal" placeholder="Std." value="${esc(unm.h||"")}" style="max-width:90px"><span>h</span>
+          </div>
+        </div>`}
         <div class="fr"><label>Artikelnummer</label><input id="o_artNr" type="text" value="${esc(d.artNr??"")}" placeholder="z. B. 450-1029"></div>
         <div class="fr"><label>Auftragsnummer</label><input id="o_order" type="text" value="${esc(d.order??"")}" placeholder="z. B. FA-2026-881"></div>
         <div class="fr"><label>Gesamtstück</label><input id="o_total" type="number" step="any" value="${esc(d.total??"")}"></div>
@@ -1507,7 +1681,7 @@ function ordersView() {
   const cards = M.map((n, m) => {
     const d = ordGet(m);
     if (!d) return `<button type="button" class="oc st-none" data-o="${m}"><b>${esc(n)}</b><br><span class="hint">Kein Auftrag</span></button>`;
-    const fin = finOf(d), remain = Math.max(0, Math.round((fin - Date.now())/60000));
+    const fc = fcOf(m);
     const p = d.total ? Math.min(100, Math.round(num(d.good) / d.total * 100)) : 0;
     const ms = decToMinSec(d.mpp);
 
@@ -1538,7 +1712,7 @@ function ordersView() {
       </div>
       <div style="margin-top:4px"><b>${fm(num(d.good),0)} / ${fm(num(d.total),0)} Stück</b></div>
       <div class="bar"><span style="width:${p}%"></span></div>
-      <span class="hint">${esc(d.status||STA[0])} · Rest ${hm(remain)} · Fertig ${fdt(fin)}</span>
+      ${fcLine(m, fc)}
       ${nextSummaryHtml}
     </button>`;
   }).join("");
@@ -1561,7 +1735,7 @@ function matrixView() {
       <td>
         <b>${esc(e.name)}</b>
         <span class="badge ${e.role==="Einrichter"?"ein":"bed"}">${esc(e.role)}</span>
-        <div class="hint" style="margin:2px 0 0">${(e.shifts||[]).join(" · ")||"keine Schicht"}</div>
+        <div class="hint" style="margin:2px 0 0">${(e.shifts||[]).join(" · ")||"alle Schichten (keine Einschränkung)"}</div>
       </td>
       ${checks}
     </tr>`;
@@ -1604,6 +1778,7 @@ function matrixView() {
    ANSICHT 5: TAGESANSICHT (mit schmalem Auftragsbalken unter Mitarbeitereinteilung)
    ============================================================ */
 function dayView() {
+  autoFill();
   const k = sel(), n = new Date(), nm = n.getHours()*60 + n.getMinutes();
   const cpk = kd(nm >= WE ? dt(1) : dt(0)), cpos = nm >= WE ? nm - 1440 : nm;
   const pc = x => (x - WS) / WL * 100;
@@ -1612,32 +1787,33 @@ function dayView() {
   const hh = [0,1,2,3,4,5,6].map(i => `<span style="left:${i/6*100}%">${tm(WS + i*240)}</span>`).join("");
 
   const orderBar = m => {
-    const d = ordGet(m); if (!d) return "";
-    const dayStart = at(k, WS), dayEnd = at(k, WE);
-    const fin = finOf(d);
-    const s = Math.max(Date.now(), dayStart);
-    const e = Math.min(fin, dayEnd);
-    if (e <= s) return "";
-    const a = (s - at(k, 0)) / 6e4;
-    const b = (e - at(k, 0)) / 6e4;
-    const cls = stCls(m);
-    const finishesToday = fin <= dayEnd;
-    const lbl = finishesToday
-      ? `${d.artNr ? "Art. "+d.artNr+" · " : ""}Fertig ${new Date(fin).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})}`
-      : `${d.artNr ? "Art. "+d.artNr+" · " : ""}läuft über gesamten Tag →`;
-    return `<div class="ob ${cls}" style="left:${pc(a)}%;width:${Math.max(2, pc(b)-pc(a))}%" title="${esc(lbl)}">${esc(lbl)}</div>
-      ${finishesToday ? `<span class="fin-mark" style="left:${pc(b)}%"></span>` : ""}`;
+    const d = ordGet(m), fc = d && fcOf(m); if (!fc) return "";
+    const dayStart = at(k, WS), dayEnd = at(k, WE), cls = stCls(m), now = Date.now();
+    const art = d.artNr ? "Art. " + d.artNr + " · " : "";
+    let html = "", first = true;
+    (fc.runs || []).forEach(r => {
+      const s0 = Math.max(r.a, dayStart, now), e0 = Math.min(r.b, dayEnd);
+      if (e0 <= s0) return;
+      const a = (s0 - at(k, 0)) / 6e4, b = (e0 - at(k, 0)) / 6e4;
+      const hasFin = fc.fin && fc.fin >= s0 && fc.fin <= e0 && r.b === fc.fin;
+      const kind = r.kind === "setup" ? "Rüsten" : r.kind === "unm" ? "läuft mannlos" : "läuft";
+      const lbl = (first ? art : "") + (hasFin ? "Fertig " + new Date(fc.fin).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}) : first ? kind : "");
+      const c = r.kind === "setup" ? "st-blue" : cls;
+      html += `<div class="ob ${c}" style="left:${pc(a)}%;width:${Math.max(1.2, pc(b)-pc(a))}%;${r.kind==="unm"?"opacity:.55;":""}" title="${esc(kind + " " + tm(a) + "–" + tm(b))}">${esc(lbl)}</div>`;
+      if (hasFin) html += `<span class="fin-mark" style="left:${pc(b)}%"></span>`;
+      first = false;
+    });
+    return html;
   };
 
   const rows = M.map((nme, m) => {
     const d = ordGet(m);
     let sub = "";
     if (d) {
-      const fin = finOf(d), remain = Math.max(0, Math.round((fin - Date.now())/60000));
-      const fullDay = fin >= at(k, WE);
+      const fc = fcOf(m);
       sub = `<div style="font-size:11.5px;color:var(--mut);margin-top:2px">
-        ${d.artNr ? `<b>Art. ${esc(d.artNr)}</b> · ` : ""}Rest ${hm(remain)}<br>
-        <span style="color:${fullDay?"var(--ok)":"#7eb8f0"}">${fullDay ? "Läuft ganzen Tag (24h)" : "Fertig " + fdt(fin)}</span>
+        ${d.artNr ? `<b>Art. ${esc(d.artNr)}</b> · ` : ""}${machArt(m) === "robot" ? esc(unmTxt(d)) : "manuell"}<br>
+        ${fcLine(m, fc)}
       </div>`;
     }
     return `<div class="gr">
@@ -1666,6 +1842,10 @@ function dayView() {
    HAUPT-RENDERER & EVENT-HANDLER
    ============================================================ */
 function render() {
+  fcCache.clear();
+  clearTimeout(rqTimer); rqTimer = null;
+  st.auslastung.blocks.forEach(b => { if (!b.syncedHash) b.syncedHash = computeBlockHash(b); });
+  updateBackupInfo();
   document.querySelectorAll(".navbtn").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === cur.tool));
   const lbl = document.getElementById("curViewLbl");
   if (lbl) lbl.textContent = VIEW_TITLES[cur.tool] || "Schichtplanung";
@@ -1691,6 +1871,55 @@ function render() {
   }
 }
 
+/* Verzögertes Rendern: nach einer Eingabe wird erst nach dem aktuellen Klick neu gezeichnet,
+   damit ein direkter Tap auf einen Button nicht verloren geht; danach wird der Fokus wiederhergestellt. */
+let ptrDown = false, rqTimer = null;
+document.addEventListener("pointerdown", () => { ptrDown = true; }, true);
+document.addEventListener("keydown", () => { ptrDown = false; }, true);
+const ptrEnd = () => { if (ptrDown) { ptrDown = false; if (rqTimer) { clearTimeout(rqTimer); rqTimer = setTimeout(flushRender, 0); } } };
+document.addEventListener("pointerup", ptrEnd, true);
+document.addEventListener("pointercancel", ptrEnd, true);
+
+function focusKey(el) {
+  const app = document.getElementById("app");
+  if (!el || !el.matches || !el.matches("input,select,textarea") || !app.contains(el)) return null;
+  const chain = [];
+  for (let n = el.parentElement; n && n !== app; n = n.parentElement) {
+    const p = ["bi","ri","si","m","ei"].filter(x => n.dataset[x] !== undefined).map(x => `[data-${x}="${n.dataset[x]}"]`).join("");
+    if (p) chain.unshift(p);
+  }
+  const own = ["id","data-af","data-sf","data-as","data-j","data-f","data-shift","data-ei","data-mi"]
+    .filter(x => el.hasAttribute(x)).map(x => `[${x}="${String(el.getAttribute(x)).replace(/"/g,'\\"')}"]`).join("");
+  return {sel: [...chain, el.tagName.toLowerCase() + own].join(" "), s: el.selectionStart, e: el.selectionEnd};
+}
+function flushRender() {
+  rqTimer = null;
+  const fk = focusKey(document.activeElement);
+  render();
+  if (fk) {
+    try {
+      const n = document.getElementById("app").querySelector(fk.sel);
+      if (n) { n.focus({preventScroll:true}); if (fk.s != null && n.setSelectionRange) { try { n.setSelectionRange(fk.s, fk.e); } catch(e){} } }
+    } catch(e){}
+  }
+}
+function requestRender(target) {
+  clearTimeout(rqTimer);
+  const isSelect = target && target.tagName === "SELECT";
+  rqTimer = setTimeout(flushRender, ptrDown && !isSelect ? 300 : 0);
+}
+
+/* Offene <details> (Aufgaben-Auswahlliste) bleiben beim Neuzeichnen offen */
+document.addEventListener("toggle", ev => { if (ev.target.classList && ev.target.classList.contains("tasks-box")) cur.tasksOpen = ev.target.open; }, true);
+
+/* Zeitabhängige Anzeigen (Rest, Fertig, Jetzt-Marke) minütlich auffrischen, solange nicht getippt wird */
+setInterval(() => {
+  if (document.hidden || cur.edit != null || cur.tool === "matrix" || cur.tool === "auslastung") return;
+  const ae = document.activeElement;
+  if (ae && ae.matches && ae.matches("input,select,textarea")) return;
+  render();
+}, 60000);
+
 /* Mobile Topbar Toggle */
 document.getElementById("menuToggle").addEventListener("click", () => {
   const tb = document.getElementById("topbar");
@@ -1700,6 +1929,13 @@ document.getElementById("menuToggle").addEventListener("click", () => {
 
 /* Klick-Events */
 document.addEventListener("click", ev => {
+  // Simulation: Balken-Details (SVG-Rechtecke sind keine Buttons)
+  const gb = ev.target.closest(".gb");
+  if (gb && gb.dataset.d) {
+    const det = document.getElementById("simDet");
+    if (det) det.textContent = gb.dataset.d;
+    return;
+  }
   const t = ev.target.closest("button,[data-o]");
   if (!t) return;
   const a = t.dataset;
@@ -1721,14 +1957,6 @@ document.addEventListener("click", ev => {
       cur.w = Math.floor(df/7); cur.i = ((df%7)+7)%7;
     } else cur.w += +a.wn;
     render(); return;
-  }
-
-  // Simulation Detail-Anzeige
-  const gb = ev.target.closest(".gb");
-  if (gb && gb.dataset.d) {
-    const det = document.getElementById("simDet");
-    if (det) det.textContent = gb.dataset.d;
-    return;
   }
 
   const k = sel();
@@ -1770,11 +1998,15 @@ document.addEventListener("click", ev => {
   }
   if (a.a === "openAusl") {
     const mIdx = +a.m;
-    syncMachineFromOrder(mIdx);
-    cur.tool = "auslastung"; render(); return;
+    if (!st.auslastung.blocks.some(b => b.name === M[mIdx])) syncMachineFromOrder(mIdx);
+    cur.tool = "auslastung"; render();
+    const bi = st.auslastung.blocks.findIndex(b => b.name === M[mIdx]);
+    const el = document.querySelector(`section.ablock[data-bi="${bi}"]`);
+    if (el) el.scrollIntoView({block:"start"});
+    return;
   }
   if (a.a === "markAllSynced") {
-    st.auslastung.blocks.forEach(b => { b.needsUpdate = false; b.syncedHash = computeBlockHash(b); });
+    st.auslastung.blocks.forEach(b => { b.syncedHash = computeBlockHash(b); });
     save(); render(); return;
   }
 
@@ -1801,10 +2033,16 @@ document.addEventListener("click", ev => {
       nextTotal: num(document.getElementById("o_nextTotal").value),
       nextMpp: num(document.getElementById("o_nextMpp").value),
       nextSetup: num(document.getElementById("o_nextSetup").value),
+      art: (document.getElementById("o_art") || {}).value === "hand" ? "hand" : "",
+      unmMode: (document.getElementById("o_unmMode") || {}).value || "none",
+      unmH: num((document.getElementById("o_unmH") || {}).value),
       updatedAt: Date.now()
     };
+    if (o.total > 0 && !(o.mpp > 0) && !confirm("Laufzeit pro Stück fehlt (0) – die Fertigstellung wird dann sofort berechnet. Trotzdem speichern?")) return;
+    if (o.total > 0 && o.good + o.scrap > o.total && !confirm("Gutteile + Ausschuss sind größer als die Gesamtstückzahl. Trotzdem speichern?")) return;
     o.finishAt = Date.now() + runMin(o, o.status) * 60000;
     ordSet(m, o);
+    if (o.artNr && defaultModeFor(m) === "robot") st.articleUnmanned[o.artNr] = {mode:o.unmMode, h:o.unmH};
 
     // Artikelnummer in Autocomplete-Liste aufnehmen
     if (o.artNr && !st.auslastung.teile.includes(o.artNr)) {
@@ -1815,10 +2053,9 @@ document.addEventListener("click", ev => {
     // Prüfe ob Artikel geändert wurde -> markiere Aktualisierung oder kopple direkt
     const blk = st.auslastung.blocks.find(b => b.name === M[m]);
     if (blk) {
-      if (o.artNr && (blk.teil || "").trim() !== o.artNr) {
-        blk.needsUpdate = true;
-      }
-      if (o.mpp > 0) { blk.zyk = String(o.mpp).replace(".", ","); blk.zu = "min"; }
+      blk.art = machArt(m);
+      // Zykluszeit nur übernehmen, wenn sie im Block leer ist oder sich im Auftrag geändert hat
+      if (o.mpp > 0 && (clean(blk.zyk) === "" || !prevOrd || num(prevOrd.mpp) !== o.mpp)) { blk.zyk = String(o.mpp).replace(".", ","); blk.zu = "min"; }
     } else if (o.artNr) {
       syncMachineFromOrder(m);
     }
@@ -1846,7 +2083,6 @@ document.addEventListener("click", ev => {
   if (a.a === "addARow") {
     const bi = +a.bi;
     st.auslastung.blocks[bi].rows.push(newRow(false));
-    st.auslastung.blocks[bi].needsUpdate = true;
     save(); render(); return;
   }
   if (a.a === "delARow") {
@@ -1857,7 +2093,6 @@ document.addEventListener("click", ev => {
     if (!b.rows.length) b.rows.push(newRow(false));
     savePinnedForMachine(b);
     saveArticleProfile(b);
-    b.needsUpdate = true;
     save(); render(); return;
   }
   if (a.a === "togglePin") {
@@ -1872,6 +2107,7 @@ document.addEventListener("click", ev => {
   }
   if (a.a === "runSim") {
     cur.lastPlan = runSimulation();
+    cur.lastPlanKey = simKey();
     render(); return;
   }
   if (a.a === "addTaskItem") {
@@ -1913,10 +2149,12 @@ document.addEventListener("click", ev => {
     const link = document.createElement("a");
     link.href = url;
     link.download = `CNC-Schichtplanung_Gesamt_${kd(dt(0))}.json`;
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
-    const gs = document.getElementById("globalStatus");
-    if (gs) { gs.textContent = "✓ Backup exportiert"; setTimeout(() => gs.textContent = "", 4000); }
+    setTimeout(() => { link.remove(); URL.revokeObjectURL(url); }, 2000);
+    try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch(e){}
+    updateBackupInfo();
+    flashStatus("✓ Backup exportiert", false);
     return;
   }
   if (a.a === "importAll") {
@@ -1933,26 +2171,16 @@ document.getElementById("importFile").addEventListener("change", ev => {
   reader.onload = e => {
     try {
       const imported = JSON.parse(e.target.result);
-      if (!imported || !imported.emp || !imported.auslastung) {
+      if (!imported || !Array.isArray(imported.emp) || !imported.auslastung || typeof imported.auslastung !== "object") {
         alert("Ungültige Datei: Bitte eine gültige CNC-Schichtplanung JSON-Datei wählen.");
         return;
       }
-      st = Object.assign(st, imported);
-      if (!Array.isArray(st.emp)) st.emp = [];
-      st.emp.forEach(emp => { if (!emp.machines) emp.machines = {}; if (!Array.isArray(emp.shifts)) emp.shifts = ["Früh"]; });
-      if (!st.days) st.days = {};
-      if (!st.orders) st.orders = {};
-      if (!st.articleProfiles) st.articleProfiles = {};
-      if (!st.machinePinned) st.machinePinned = {};
-      if (st.auslastung && Array.isArray(st.auslastung.blocks)) {
-        st.auslastung.blocks = st.auslastung.blocks.map(b => Object.assign(newBlock(), b, {
-          rows: Array.isArray(b.rows) && b.rows.length ? b.rows : [newRow(false)]
-        }));
-      }
+      if (!confirm("Gesamtdatenbank aus Datei laden?\n\nDie aktuellen Daten in diesem Browser werden ERSETZT. (Eine Sicherheitskopie des bisherigen Stands wird automatisch im Browser abgelegt.)")) return;
+      try { localStorage.setItem(STORAGE_KEY + "_vor_import", JSON.stringify(st)); } catch(e){}
+      st = applyLoaded(defaultState(), imported);
       save();
       render();
-      const gs = document.getElementById("globalStatus");
-      if (gs) { gs.textContent = "✓ Gesamtdatenbank geladen"; setTimeout(() => gs.textContent = "", 4000); }
+      flashStatus("✓ Gesamtdatenbank geladen", false);
     } catch (err) {
       alert("Fehler beim Lesen der Datei: " + err.message);
     }
@@ -1980,11 +2208,15 @@ document.addEventListener("input", ev => {
     const ms = decToMinSec(ev.target.value);
     document.getElementById("o_nextMpp_m").value = ev.target.value.trim() ? ms.m : "";
     document.getElementById("o_nextMpp_s").value = ev.target.value.trim() ? ms.s : "";
+  } else if (id === "o_artNr") {
+    const u = st.articleUnmanned[ev.target.value.trim()], sm = document.getElementById("o_unmMode");
+    if (u && sm) { sm.value = u.mode || "none"; document.getElementById("o_unmH").value = u.h || ""; }
   }
 });
 
 /* Change-Events für Formulare */
 document.addEventListener("change", ev => {
+  const render = () => requestRender(ev.target);   // verzögert: Klick auf Button nach Eingabe geht nicht mehr verloren
   const t = ev.target;
   const k = sel();
 
@@ -2063,10 +2295,24 @@ document.addEventListener("change", ev => {
       if (t.dataset.af === "mode") { r.n = ""; r.wk = null; r.fg = ""; }
       savePinnedForMachine(b);
       saveArticleProfile(b);
-      b.needsUpdate = true;
     } else {
+      if (t.dataset.af === "art" && M.includes(b.name)) {
+        const mi = M.indexOf(b.name);
+        if (defaultModeFor(mi) === "robot") { const o = ordGet(mi); if (o) o.art = val === "hand" ? "hand" : ""; b.art = val === "hand" ? "hand" : "robot"; }
+        save(); render(); return;
+      }
+      const prevName = b.name;
+      if (t.dataset.af === "name" && M.includes(val) && st.auslastung.blocks.some((x, i) => i !== bi && x.name === val)) {
+        alert(val + " ist bereits in einem anderen Block angelegt. Pro Maschine bitte nur einen Block verwenden.");
+        render(); return;
+      }
       b[t.dataset.af] = val;
       if (t.dataset.af === "name") {
+        if (prevName && prevName !== val) {
+          // fixierte Aufgaben gehörten zur bisherigen Maschine -> nicht auf die neue übertragen
+          b.rows = b.rows.filter(r => !r.pinned);
+          if (!b.rows.length) b.rows.push(newRow(false));
+        }
         const mIdx = M.indexOf(val);
         if (mIdx >= 0) {
           b.art = defaultModeFor(mIdx);
@@ -2087,7 +2333,6 @@ document.addEventListener("change", ev => {
           applyPinnedToBlock(b);
         }
       }
-      b.needsUpdate = true;
     }
     save(); render(); return;
   }
