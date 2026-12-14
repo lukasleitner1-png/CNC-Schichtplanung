@@ -1039,6 +1039,20 @@ function planView() {
     </div>` : "";
 
   const exSegs = d.extraSeg || [];
+  // Ausgelagerte Auftrags-Zusatzaufgaben von der Maschinen-Aufgabenzeit abziehen, damit nichts doppelt gezählt wird
+  const delegatedMinForMachine = (mIdx, segHours) => {
+    const fullShift = Math.max(1, shiftDur());
+    const scale = (segHours * 60) / fullShift;
+    return exSegs
+      .filter(x => x.srcType === "orderTask" && x.srcMIdx === mIdx)
+      .reduce((sum, x) => {
+        const b = st.auslastung.blocks[x.srcBi];
+        const r = b && b.rows && b.rows[x.srcRi];
+        const baseM = r ? rowMin(r, b) * scale : Math.max(0, num(x.min));
+        return sum + baseM;
+      }, 0);
+  };
+
   // Auslastungsbalken pro Mitarbeiter (aus gekoppelten Maschinen-Aufgaben + Zusatzaufgaben)
   const loadPct = {};
   const empWorkMin = {};
@@ -1055,10 +1069,12 @@ function planView() {
       let mWork = info.totalMinInShift;
       if (mWork <= 0) {
         mWork = (j.art === "hand" ? 120 : 45) * (hrs(s) / 8);
+      } else {
+        mWork = Math.max(0, mWork - delegatedMinForMachine(s.m, hrs(s)));
       }
       workMin += mWork;
     });
-    // Zusatzaufgaben ohne Maschine hinzuaddieren
+    // Zusatzaufgaben (inkl. zugeteilter Auftrags-Zusatzaufgaben) hinzuaddieren
     ex.forEach(x => { workMin += Math.max(0, num(x.min)); });
 
     empWorkMin[e.name] = workMin;
@@ -1176,29 +1192,72 @@ function planView() {
     </div>
     <div class="card">${load || "<p class='hint'>Keine Mitarbeiter</p>"}</div>
     <p class="hint">Nutzbare Schichtzeit: <b>${Math.round(availShiftMin)} min</b> (abzüglich ${st.auslastung.shift.pause} min Pause &amp; ${st.auslastung.shift.puffer} % Puffer). Markierung bei 90 %.</p>
-    <h2>Zusatzaufgaben (ohne Maschine)</h2>
+    <h2>Zusatzaufgaben &amp; Auftrags-Nebentätigkeiten</h2>
     ${(() => {
       const otherBlocks = st.auslastung.blocks
         .map((b, bi) => ({b, bi}))
         .filter(({b}) => b.name === OTHER_ACTIVITY);
 
-      const poolHtml = otherBlocks.length ? `<div class="ol" style="margin-bottom:10px">
-        <b>Aus „Auslastung &amp; Aufgaben“ übernommen:</b>
+      // Zusatzaufgaben aus laufenden Aufträgen (Maschinenblöcke mit hinterlegtem Auftrag & Aufgaben)
+      const orderTaskPool = [];
+      st.auslastung.blocks.forEach((b, bi) => {
+        const mIdx = M.indexOf(b.name);
+        if (mIdx < 0) return;
+        const ord = ordGet(mIdx);
+        if (!ord) return;
+        b.rows.forEach((r, ri) => {
+          if (!r.task) return;
+          const mins = Math.round(rowMin(r, b));
+          const assignedList = exSegs.filter(x => x.srcType === "orderTask" && x.srcMIdx === mIdx && x.srcRi === ri);
+          orderTaskPool.push({
+            b, bi, r, ri, mIdx,
+            mName: M[mIdx],
+            orderNr: ord.order || "",
+            artNr: ord.artNr || b.teil || "",
+            taskName: r.task,
+            mins,
+            assignedList
+          });
+        });
+      });
+
+      const otherPoolHtml = otherBlocks.length ? `<div style="margin-bottom:${orderTaskPool.length ? "10px" : "0"}">
+        <b>Freie Tätigkeiten aus „Auslastung &amp; Aufgaben“:</b>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
           ${otherBlocks.map(({b, bi}) => {
             const title = (b.customAct || b.rows.map(r => r.task).filter(Boolean).join(", ") || "Zusatzaufgabe").trim();
             const mins = Math.round(blockTime(b));
-            const assignedCount = exSegs.filter(x => x.srcBi === bi).length;
+            const assignedList = exSegs.filter(x => x.srcType !== "orderTask" && x.srcBi === bi);
+            const who = assignedList.map(x => x.emp).filter(Boolean).join(", ");
             return `<button type="button" class="btn s" data-a="assignOtherFromAusl" data-bi="${bi}">
-              + „${esc(title)}“ (${mins} min) zuteilen${assignedCount ? ` · ✓ ${assignedCount}× zugeteilt` : ""}
+              + „${esc(title)}“ (${mins} min) zuteilen${assignedList.length ? ` · ✓ ${who || assignedList.length + "×"}` : ""}
             </button>`;
           }).join("")}
         </div>
       </div>` : "";
 
+      const orderPoolHtml = orderTaskPool.length ? `<div>
+        <b>Zusatzaufgaben aus laufenden Aufträgen:</b>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+          ${orderTaskPool.map(item => {
+            const refParts = [item.mName];
+            if (item.orderNr) refParts.push("Auftr. " + item.orderNr);
+            if (item.artNr) refParts.push("Art. " + item.artNr);
+            const refLabel = refParts.join(" · ");
+            const who = item.assignedList.map(x => x.emp || "Offen").join(", ");
+            return `<button type="button" class="btn s${item.assignedList.length ? " primary" : ""}" data-a="assignOrderTask" data-bi="${item.bi}" data-ri="${item.ri}" data-m="${item.mIdx}">
+              + ${esc(item.taskName)} (${item.mins} min) <span style="opacity:.85;font-weight:400">[${esc(refLabel)}]</span>${item.assignedList.length ? ` · ✓ ${esc(who)}` : ""}
+            </button>`;
+          }).join("")}
+        </div>
+      </div>` : "";
+
+      const poolHtml = (otherPoolHtml || orderPoolHtml) ? `<div class="ol" style="margin-bottom:10px">
+        ${otherPoolHtml}${orderPoolHtml}
+      </div>` : "";
+
       const extraRowsHtml = exSegs.map((x, xi) => {
         const taskMin = Math.max(0, num(x.min));
-        // Mitarbeiter sortiert nach größter freier Restkapazität (ohne diese Aufgabe selbst doppelt abzuziehen)
         const empOptions = st.emp.map(e => {
           const baseUsed = (empWorkMin[e.name] || 0) - (x.emp === e.name ? taskMin : 0);
           const freeMin = Math.round(availShiftMin - baseUsed);
@@ -1210,7 +1269,22 @@ function planView() {
         const fitList = empOptions.filter(o => o.fits);
         const tightList = empOptions.filter(o => !o.fits);
 
-        return `<div class="sr" data-xi="${xi}" style="grid-template-columns:1.3fr 90px 1.4fr 95px 22px 95px 38px">
+        let sourceBadge = "";
+        if (x.srcType === "orderTask") {
+          const liveOrd = x.srcMIdx != null ? ordGet(x.srcMIdx) : null;
+          const mLabel = x.srcMIdx != null ? M[x.srcMIdx] : (x.srcMachine || "");
+          const oLabel = (liveOrd && liveOrd.order) || x.srcOrder || "";
+          const aLabel = (liveOrd && liveOrd.artNr) || x.srcArtNr || "";
+          const parts = [mLabel];
+          if (oLabel) parts.push("Auftr. " + oLabel);
+          if (aLabel) parts.push("Art. " + aLabel);
+          sourceBadge = `<div style="grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:-2px">
+            <span class="badge info">🔗 Auftrag: ${esc(parts.filter(Boolean).join(" · "))}</span>
+            <span class="hint" style="margin:0;font-size:12px">Synchronisiert mit Auftrag &amp; Aufgaben (wird an der Maschine nicht doppelt berechnet)</span>
+          </div>`;
+        }
+
+        return `<div class="sr" data-xi="${xi}" style="grid-template-columns:1.3fr 90px 1.4fr 95px 22px 95px 38px;padding:6px;border-radius:8px;background:rgba(11,18,32,.4)">
           <input type="text" data-xf="title" placeholder="Aufgabe (z. B. Lasern)" value="${esc(x.title||"")}">
           <div class="fld"><input type="text" inputmode="decimal" data-xf="min" placeholder="Min" value="${esc(x.min??"")}"><span class="u">m</span></div>
           <select data-xf="emp">
@@ -1226,15 +1300,16 @@ function planView() {
           <span>bis</span>
           <input type="time" data-xf="t" value="${tm(x.t ?? 960)}">
           <button type="button" class="x" data-a="delExtra" title="Zusatzaufgabe entfernen">✕</button>
+          ${sourceBadge}
         </div>`;
       }).join("");
 
       return `<div class="m" style="border-left-color:var(--warn)">
         <div class="mh">
-          <div class="mn">Zusatzaufgaben &amp; Nebentätigkeiten <small>${exSegs.length} Aufgabe(n) geplant</small></div>
+          <div class="mn">Zusatzaufgaben &amp; Auftrags-Nebentätigkeiten <small>${exSegs.length} Aufgabe(n) geplant</small></div>
           <button type="button" class="btn s" data-a="addExtraDirect">+ Zusatzaufgabe direkt anlegen</button>
         </div>
-        <p class="hint">Hier teilst du Aufgaben ohne feste Maschine (z. B. Lasern, Programmieren, Waschen) gezielt Mitarbeitern zu, die noch freie Kapazitäten haben. Die Minuten werden direkt im Auslastungsbalken angerechnet.</p>
+        <p class="hint">Hier teilst du freie Tätigkeiten (z. B. Lasern, Programmieren) sowie <b>Zusatzaufgaben aus laufenden Aufträgen</b> gezielt Mitarbeitern mit freier Kapazität zu. Auftrags-Aufgaben bleiben mit Auftrag &amp; Auslastung synchronisiert.</p>
         ${poolHtml}
         ${extraRowsHtml || `<p class="hint" style="margin:6px 0">Noch keine Zusatzaufgabe für diesen Tag zugeteilt.</p>`}
       </div>`;
@@ -1327,6 +1402,14 @@ function auslastungView() {
         ${(!isOther && blkArt(b)==="robot" && (r.mode==="teil"||r.mode==="int") && effMs(b)>0)
           ? `<label class="mn"><input type="checkbox" data-af="ml"${effML(r,b)?" checked":""}> inkl. mannlos gefertigte Teile (${effMs(b)} Stk)</label>`
           : ""}
+        ${(() => {
+          if (isOther || mi0 < 0) return "";
+          const kToday = sel();
+          const assignedOnDay = (G(kToday).extraSeg || []).filter(x => x.srcType === "orderTask" && x.srcMIdx === mi0 && x.srcRi === ri);
+          if (!assignedOnDay.length) return "";
+          const names = assignedOnDay.map(x => `${x.emp || "Offen"} (${tm(x.f)}–${tm(x.t)})`).join(", ");
+          return `<div class="rc" style="color:#7eb8f0">🔗 In Schichtplanung (${sd(kToday)}) als Zusatzaufgabe zugeteilt an: <b>${esc(names)}</b></div>`;
+        })()}
       </div>`;
     }).join("");
 
@@ -1926,6 +2009,14 @@ function ordersView() {
       </div>`;
     }
 
+    const kPlan = sel();
+    const assignedOrderTasks = (G(kPlan).extraSeg || []).filter(x => x.srcType === "orderTask" && x.srcMIdx === m);
+    const assignedTasksHtml = assignedOrderTasks.length
+      ? `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:12px;color:#7eb8f0">
+          🔗 <b>Zusatzaufgaben in Schichtplanung (${sd(kPlan)}):</b> ${assignedOrderTasks.map(x => `${esc(x.title)} → <b>${esc(x.emp||"Offen")}</b> (${Math.round(num(x.min))} min)`).join(" · ")}
+        </div>`
+      : "";
+
     return `<button type="button" class="oc ${stCls(m)}" data-o="${m}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div>
@@ -1945,6 +2036,7 @@ function ordersView() {
       </div>
       <div class="bar"><span style="width:${p}%"></span></div>
       ${fcLine(m, fc)}
+      ${assignedTasksHtml}
       ${nextSummaryHtml}
     </button>`;
   }).join("");
@@ -2066,8 +2158,15 @@ function dayView() {
   const exSegsDay = (G(k).extraSeg || []).filter(s => Math.min(s.t, WE) > s.f);
   const extraRowsDay = exSegsDay.map(s => {
     const cEnd = Math.min(s.t, WE);
+    let subRef = `${Math.round(num(s.min))} min Aufwand`;
+    if (s.srcType === "orderTask") {
+      const mLabel = s.srcMIdx != null ? M[s.srcMIdx] : (s.srcMachine || "");
+      const oLabel = (s.srcMIdx != null && ordGet(s.srcMIdx)?.order) || s.srcOrder || "";
+      const aLabel = (s.srcMIdx != null && ordGet(s.srcMIdx)?.artNr) || s.srcArtNr || "";
+      subRef += ` · ${[mLabel, oLabel ? "Auftr. " + oLabel : "", aLabel ? "Art. " + aLabel : ""].filter(Boolean).join(" · ")}`;
+    }
     return `<div class="gr">
-      <div class="gn" style="color:var(--warn)">★ ${esc(s.title || "Zusatzaufgabe")}<div style="font-size:11.5px;color:var(--mut)">${Math.round(num(s.min))} min Aufwand</div></div>
+      <div class="gn" style="color:var(--warn)">★ ${esc(s.title || "Zusatzaufgabe")}<div style="font-size:11.5px;color:var(--mut)">${esc(subRef)}</div></div>
       <div class="g-bars">
         <div class="gl-emp">
           ${k === cpk ? `<span class="now" style="left:${pc(cpos)}%"></span>` : ""}
@@ -2271,6 +2370,48 @@ document.addEventListener("click", ev => {
     d.extraSeg.push({title: "", min: 30, emp: "", f: 260, t: 740});
     save(); render(); return;
   }
+  if (a.a === "assignOrderTask") {
+    const bi = +a.bi, ri = +a.ri, mIdx = +a.m;
+    const b = st.auslastung.blocks[bi];
+    const r = b && b.rows && b.rows[ri];
+    const ord = ordGet(mIdx);
+    if (b && r) {
+      const d = D(k); d.e = 1;
+      const title = (r.task || "Auftrags-Zusatzaufgabe").trim();
+      const mins = Math.round(rowMin(r, b));
+      const availShiftMin = availMin();
+      let bestEmp = "", bestFree = -Infinity;
+      st.emp.forEach(e => {
+        const sg = d.seg.filter(s => s.emp === e.name);
+        let used = sg.reduce((acc, s) => {
+          const info = getMachineTaskSummary(s.m, hrs(s));
+          return acc + (info.totalMinInShift > 0 ? info.totalMinInShift : (Jg(k, s.m).art === "hand" ? 120 : 45) * (hrs(s)/8));
+        }, 0);
+        used += d.extraSeg.filter(x => x.emp === e.name).reduce((acc, x) => acc + Math.max(0, num(x.min)), 0);
+        const free = availShiftMin - used;
+        if (free > bestFree) { bestFree = free; bestEmp = e.name; }
+      });
+      const empObj = st.emp.find(e => e.name === bestEmp);
+      const shName = empObj && empObj.shifts && empObj.shifts[0];
+      const shTuple = SH.find(p => p[0].startsWith(shName || "Früh")) || SH[1];
+      d.extraSeg.push({
+        title,
+        min: mins,
+        emp: bestEmp,
+        f: shTuple[1],
+        t: shTuple[2],
+        srcType: "orderTask",
+        srcBi: bi,
+        srcRi: ri,
+        srcMIdx: mIdx,
+        srcMachine: M[mIdx],
+        srcOrder: ord ? (ord.order || "") : "",
+        srcArtNr: ord ? (ord.artNr || b.teil || "") : (b.teil || "")
+      });
+      save(); render();
+    }
+    return;
+  }
   if (a.a === "delExtra") {
     const d = D(k); d.e = 1;
     d.extraSeg.splice(+t.closest("[data-xi]").dataset.xi, 1);
@@ -2352,6 +2493,14 @@ document.addEventListener("click", ev => {
       syncMachineFromOrder(m);
     }
 
+    Object.values(st.days).forEach(dayObj => {
+      (dayObj.extraSeg || []).forEach(x => {
+        if (x.srcType === "orderTask" && x.srcMIdx === m) {
+          x.srcOrder = o.order || "";
+          x.srcArtNr = o.artNr || "";
+        }
+      });
+    });
     save(); cur.edit = null; render(); return;
   }
   if (a.a === "oreset") {
@@ -2606,14 +2755,21 @@ document.addEventListener("change", ev => {
     save(); render(); return;
   }
 
-  // Schichtplanung: Zusatzaufgaben (ohne Maschine)
+  // Schichtplanung: Zusatzaufgaben (ohne Maschine & aus Aufträgen)
   const xr = t.closest("[data-xi]");
   if (xr && t.dataset.xf) {
     const d = D(k), x = d.extraSeg[+xr.dataset.xi]; d.e = 1;
     const fName = t.dataset.xf;
-    if (fName === "title") x.title = t.value;
-    else if (fName === "min") x.min = Math.max(0, num(t.value));
-    else if (fName === "emp") {
+    if (fName === "title") {
+      x.title = t.value;
+      if (x.srcType === "orderTask") {
+        const b = st.auslastung.blocks[x.srcBi];
+        const r = b && b.rows && b.rows[x.srcRi];
+        if (r && t.value.trim()) { r.task = t.value.trim(); savePinnedForMachine(b); saveArticleProfile(b); }
+      }
+    } else if (fName === "min") {
+      x.min = Math.max(0, num(t.value));
+    } else if (fName === "emp") {
       x.emp = t.value;
       const empObj = st.emp.find(e => e.name === t.value);
       const shName = empObj && empObj.shifts && empObj.shifts[0];
@@ -2668,6 +2824,18 @@ document.addEventListener("change", ev => {
       if (t.dataset.af === "mode") { r.n = ""; r.wk = null; r.fg = ""; }
       savePinnedForMachine(b);
       saveArticleProfile(b);
+      const mIdxSync = M.indexOf(b.name);
+      if (mIdxSync >= 0) {
+        const newMin = Math.round(rowMin(r, b));
+        Object.values(st.days).forEach(dayObj => {
+          (dayObj.extraSeg || []).forEach(x => {
+            if (x.srcType === "orderTask" && x.srcMIdx === mIdxSync && x.srcRi === ri) {
+              if (r.task) x.title = r.task;
+              x.min = newMin;
+            }
+          });
+        });
+      }
     } else {
       if (t.dataset.af === "art" && M.includes(b.name)) {
         const mi = M.indexOf(b.name);
