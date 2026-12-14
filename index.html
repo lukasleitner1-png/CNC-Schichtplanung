@@ -336,8 +336,8 @@ button,select,input,summary,label{touch-action:manipulation}
       <button type="button" class="navbtn" data-tool="plan" aria-pressed="true">Schichtplanung</button>
       <button type="button" class="navbtn" data-tool="auslastung" aria-pressed="false">Auslastung &amp; Aufgaben</button>
       <button type="button" class="navbtn" data-tool="orders" aria-pressed="false">Aufträge</button>
-      <button type="button" class="navbtn" data-tool="matrix" aria-pressed="false">Qualifikationen</button>
       <button type="button" class="navbtn" data-tool="day" aria-pressed="false">Tagesansicht</button>
+      <button type="button" class="navbtn" data-tool="matrix" aria-pressed="false">Qualifikationen &amp; Einstellungen</button>
       <div class="mobile-backup">
         <span style="font-size:12.5px;color:var(--mut)">Gesamtdatenbank:</span>
         <div style="display:flex;gap:6px">
@@ -407,8 +407,8 @@ const VIEW_TITLES = {
   plan: "Schichtplanung",
   auslastung: "Auslastung & Aufgaben",
   orders: "Aufträge",
-  matrix: "Qualifikationen",
-  day: "Tagesansicht"
+  day: "Tagesansicht",
+  matrix: "Qualifikationen & Einstellungen"
 };
 
 
@@ -656,7 +656,19 @@ function forecast(m) {
   const ideal = t0 + (setup + run0) * 60000;
   if (setup <= 0 && run0 <= 0) return {fin:t0, ideal, delay:0, runs:[], runningNow:false, reason:""};
   const robot = machArt(m) === "robot";
-  const U = robot ? unmH(d) : 0;
+  const dayKeyAt = ms => {
+    const dtObj = new Date(ms);
+    const mins = dtObj.getHours() * 60 + dtObj.getMinutes();
+    const baseD = new Date(dtObj.getFullYear(), dtObj.getMonth(), dtObj.getDate(), 12, 0, 0);
+    if (mins >= WE) baseD.setDate(baseD.getDate() + 1);
+    return kd(baseD);
+  };
+  const unmForMs = ms => {
+    if (!robot) return 0;
+    const u = effectiveUnm(dayKeyAt(ms), m);
+    return unmH({unmMode: u.mode, unmH: u.h});
+  };
+  const U0 = unmForMs(t0);
   const Z = num(d.mpp), pause = Math.max(0, num(st.auslastung.shift.pause));
   const blocks = staffedBlocks(m, t0 - 3*864e5, now + 28*864e5);
   // zusammenhängende Einsätze ("Stints"): Pausenabzug nur bei manuellen Maschinen mit Zyklus < Pause (1 Pause je ~8 h)
@@ -668,11 +680,13 @@ function forecast(m) {
     i0 = j + 1;
   }
   const tl = [];
-  if (U === Infinity) tl.push({k:"unm", a:-Infinity, b: blocks.length ? blocks[0].a : Infinity});
+  if (U0 === Infinity) tl.push({k:"unm", a:-Infinity, b: blocks.length ? blocks[0].a : Infinity});
+  else if (robot && !blocks.length && U0 > 0) tl.push({k:"unm", a:t0, b:t0 + U0*3600000});
   blocks.forEach((bl, i) => {
     tl.push({k:"staff", ...bl});
-    if (robot && U > 0 && bl.last) {
-      const nx = blocks[i+1], u1 = Math.min(nx ? nx.a : Infinity, U === Infinity ? Infinity : bl.b + U*3600000);
+    const Ubl = unmForMs(bl.b - 60000);
+    if (robot && Ubl > 0 && bl.last) {
+      const nx = blocks[i+1], u1 = Math.min(nx ? nx.a : Infinity, Ubl === Infinity ? Infinity : bl.b + Ubl*3600000);
       if (u1 > bl.b) tl.push({k:"unm", a:bl.b, b:u1});
     }
   });
@@ -705,9 +719,10 @@ function forecast(m) {
   return {fin, ideal, delay: fin == null ? null : Math.max(0, fin - ideal), runs, runningNow: runs.some(r => r.a <= now && r.b > now), reason: fin == null ? "horizon" : ""};
 }
 
-function fcLine(m, fc, overloaded) {
+function fcLine(m, fc, overloaded, dayKey) {
   const d = ordGet(m); if (!d || !fc) return "";
   const now = Date.now(), robot = machArt(m) === "robot";
+  const uEff = effectiveUnm(dayKey || sel(), m);
   let main, cls = "hint";
   if (fc.reason === "Störung") { main = "Störung – keine Prognose"; cls = "bd"; }
   else if (!fc.fin) { main = "⚠ Nicht fertig innerhalb von 28 Tagen – zu wenig Besetzung eingeteilt"; cls = "bd"; }
@@ -717,7 +732,7 @@ function fcLine(m, fc, overloaded) {
     if (fc.fin <= now) { main += " · ⚠ Laufzeit abgelaufen – Auftrag aktualisieren"; cls = "wn"; }
     else if (!fc.runningNow) main += " · Maschine steht aktuell (nicht besetzt)";
   }
-  const extra = [esc(d.status||STA[0]), robot ? esc(unmTxt(d)) : "manuell" + (defaultModeFor(m) === "robot" ? " (von Hand)" : "")];
+  const extra = [esc(d.status||STA[0]), robot ? esc(unmTxt({unmMode: uEff.mode, unmH: uEff.h})) : "manuell" + (defaultModeFor(m) === "robot" ? " (von Hand)" : "")];
   if (overloaded) extra.push("⚠ Besetzung überlastet – Prognose optimistisch");
   return `<span class="${cls}">${main}</span> <span class="hint">· ${extra.join(" · ")}</span>`;
 }
@@ -938,14 +953,31 @@ function syncMachineFromOrder(mIdx) {
    ============================================================ */
 const G = k => { const d = st.days[k] || {}; return {job: d.job || {}, seg: Array.isArray(d.seg) ? d.seg : [], extraSeg: Array.isArray(d.extraSeg) ? d.extraSeg : []}; };
 const D = k => { const d = st.days[k] || (st.days[k] = {job:{}, seg:[], extraSeg:[], e:0}); if (!Array.isArray(d.extraSeg)) d.extraSeg = []; return d; };
-const defJ = m => ({art: defaultModeFor(m), rue: 0});
+const defJ = m => ({art: defaultModeFor(m), rue: 0, unmMode: "", unmH: ""});
+const effectiveUnm = (k, m) => {
+  const savedJ = G(k).job[m];
+  const d = ordGet(m);
+  if (savedJ && savedJ.unmMode) {
+    return { mode: savedJ.unmMode, h: savedJ.unmH ?? "" };
+  }
+  if (d && d.unmMode && d.unmMode !== "none") {
+    return { mode: d.unmMode, h: d.unmH ?? "" };
+  }
+  if (d && d.artNr && st.articleUnmanned && st.articleUnmanned[d.artNr]) {
+    const u = st.articleUnmanned[d.artNr];
+    return { mode: u.mode || "none", h: u.h ?? "" };
+  }
+  return { mode: "none", h: "" };
+};
 const Jg = (k, m) => {
   const base = defJ(m);
   const savedJ = G(k).job[m];
-  const blk = st.auslastung.blocks.find(b => b.name === M[m]);
+  const u = effectiveUnm(k, m);
   return {
     art: machArt(m),
-    rue: savedJ?.rue !== undefined ? savedJ.rue : base.rue
+    rue: savedJ?.rue !== undefined ? savedJ.rue : base.rue,
+    unmMode: u.mode,
+    unmH: u.h
   };
 };
 const J = (k, m) => { const d = D(k); return d.job[m] || (d.job[m] = Jg(k, m)); };
@@ -1163,6 +1195,18 @@ function planView() {
           <label>Betriebsart (aus Auftrag)</label>
           <div style="min-height:38px;display:flex;align-items:center;font-weight:600">${j.art==="hand"?"Manuell":"Robotisiert"}</div>
         </div>
+        ${j.art === "robot" ? `
+        <div>
+          <label>Mannlos nach / ohne Personal</label>
+          <div class="time-conv-sub">
+            <select data-j="unmMode">
+              <option value="none"${j.unmMode==="none"?" selected":""}>Nein – nur mit Personal</option>
+              <option value="h"${j.unmMode==="h"?" selected":""}>Bis … Std. mannlos</option>
+              <option value="full"${j.unmMode==="full"?" selected":""}>Komplett mannlos</option>
+            </select>
+            ${j.unmMode === "h" ? `<input type="text" inputmode="decimal" data-j="unmH" placeholder="Std." value="${esc(j.unmH||"")}" style="max-width:76px"><span>h</span>` : ""}
+          </div>
+        </div>` : ""}
         <div style="padding-bottom:6px">
           <label style="display:flex;align-items:center;gap:7px;color:var(--ink);cursor:pointer;font-weight:600">
             <input type="checkbox" data-j="rue"${j.rue?" checked":""} style="width:18px;height:18px;accent-color:var(--acc)"> Einrichter nötig (Rüsten)
@@ -1551,41 +1595,8 @@ function auslastungView() {
     </div>
 
     <section class="card">
-      <details class="travel-box"${cur.travelOpen ? " open" : ""}>
-        <summary style="cursor:pointer;font-weight:700">▾ Wegzeiten zwischen Maschinen</summary>
-        <p class="hint" style="margin-top:8px">Zeit in <b>Sekunden</b> für den Weg zwischen zwei Maschinen (gilt in beide Richtungen). Der Ablaufplan nimmt den passenden Wert automatisch, sobald beide Maschinen im Plan sind. Ist ein Weg leer, gilt der Standardwert.</p>
-        <div class="grid3" style="max-width:420px;align-items:end;margin-bottom:10px">
-          <div>
-            <label>Standardwert, wenn leer</label>
-            <div class="fld"><input type="text" inputmode="decimal" id="travelDefaultSec" value="${esc(st.travelDefaultSec ?? 30)}"><span class="u">s</span></div>
-          </div>
-          <div>
-            <button type="button" class="btn s ghost" data-a="copyTravelList">Liste kopieren</button>
-          </div>
-        </div>
-        <div style="display:grid;gap:10px">
-          ${M.slice(0, -1).map((fromName, i) => {
-            const targets = M.slice(i + 1).map((toName, offset) => {
-              const j = i + 1 + offset;
-              const pk = pairKey(i, j);
-              const val = (st.travelPairs && st.travelPairs[pk] !== undefined) ? st.travelPairs[pk] : "";
-              return `<div style="display:flex;align-items:center;gap:6px;min-width:0">
-                <span style="flex:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">→ ${esc(toName)}</span>
-                <div class="fld" style="width:88px;flex:0 0 88px"><input type="text" inputmode="decimal" data-tp="${esc(pk)}" placeholder="${esc(st.travelDefaultSec ?? 30)}" value="${esc(val)}" style="min-height:32px;padding:3px 22px 3px 6px;font-size:13px"><span class="u" style="right:6px;font-size:11.5px">s</span></div>
-              </div>`;
-            }).join("");
-            return `<div style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)">
-              <div style="font-weight:700;font-size:13px;margin-bottom:6px">Von ${esc(fromName)}</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px 12px">${targets}</div>
-            </div>`;
-          }).join("")}
-        </div>
-      </details>
-    </section>
-
-    <section class="card">
       <h2 style="margin-top:0">Ablaufplan-Simulation (Schichtdurchlauf)</h2>
-      <p class="hint">Simuliert die oben eingetragenen Maschinen und Aufgaben inklusive Laufzeiten, Prüfintervallen und Wegen.</p>
+      <p class="hint">Simuliert die oben eingetragenen Maschinen und Aufgaben inklusive Laufzeiten, Prüfintervallen und Wegen (Stammdaten wie Wegzeiten &amp; Tätigkeiten findest du unter <b>Qualifikationen &amp; Einstellungen</b>).</p>
       <div class="tools">
         <button type="button" class="btn primary" data-a="runSim">Ablaufplan berechnen</button>
         <select id="simZoom" style="width:auto">
@@ -1596,19 +1607,6 @@ function auslastungView() {
         </select>
       </div>
       <div id="simOut">${cur.lastPlan ? renderSimHtml(cur.lastPlan) : ""}</div>
-    </section>
-
-    <section class="card">
-      <details class="tasks-box"${cur.tasksOpen ? " open" : ""}>
-        <summary style="cursor:pointer;font-weight:700">Aufgaben-Auswahlliste verwalten</summary>
-        <div class="tools" style="margin-top:10px">
-          <input type="text" id="newTaskInput" placeholder="Neue Aufgabe (z. B. Entgraten, Lasern…)" style="max-width:280px">
-          <button type="button" class="btn" data-a="addTaskItem">Hinzufügen</button>
-        </div>
-        <div class="chips">
-          ${A.tasks.map((t, i) => `<span class="tchip">${esc(t)}<button type="button" data-a="delTaskItem" data-ti="${i}">✕</button></span>`).join("")}
-        </div>
-      </details>
     </section>`;
 }
 
@@ -1626,8 +1624,9 @@ function runSimulation() {
     const lab = b.name || ("Block " + (bi+1));
     const Z = zykMin(b), cap = effStk(b);
     if (!(Z > 0) || !(cap > 0)) { skipped.push(lab + (b.rows.some(r => r.task) ? "" : " (leer)")); return; }
+    const mIdx = M.indexOf(b.name);
     const m = {
-      i: machines.length, bi, lab, Z, cap, robot: blkArt(b) === "robot",
+      i: machines.length, bi, mIdx, lab, Z, cap, robot: blkArt(b) === "robot",
       w: clean(b.wg) === "" ? 0.5 : Math.max(0, num(b.wg)),
       runCap: ltMin(b), parts: 0, run: 0, ph: "", since: 0, tEnd: 0,
       H: 0, pool: 0, svc: [], soft: [], hard: [], rel: 0, wait: 0, late: 0,
@@ -1659,7 +1658,7 @@ function runSimulation() {
     const tMin = blockTime(b);
     if (tMin <= 0) return;
     const m = {
-      i: machines.length, bi, lab: b.customAct || "Sonstige Tätigkeit", Z: 99999, cap: 0, robot: true,
+      i: machines.length, bi, mIdx: -1, lab: b.customAct || "Sonstige Tätigkeit", Z: 99999, cap: 0, robot: true,
       w: 0.5, runCap: 0, parts: 0, run: 0, ph: "done", since: 0, tEnd: 0,
       H: 0, pool: tMin, svc: [], soft: [], hard: [], rel: 0, wait: 0, late: 0,
       segs: [], pl: [{task: b.customAct || "Sonstige Tätigkeit", rem: tMin}], ppi: [], hn: []
@@ -1696,8 +1695,8 @@ function runSimulation() {
   const trav = (a, b) => {
     if (a < 0 || a === b) return 0;
     const mA = machines[a], mB = machines[b];
-    if (mA && mB && mA.bi >= 0 && mB.bi >= 0) {
-      return getTravelMin(mA.bi, mB.bi) * f;
+    if (mA && mB && mA.mIdx >= 0 && mB.mIdx >= 0) {
+      return getTravelMin(mA.mIdx, mB.mIdx) * f;
     }
     return ((mA ? mA.w : 0.5) + (mB ? mB.w : 0.5)) / 2 * f;
   };
@@ -1857,6 +1856,59 @@ function renderSimHtml(R) {
    ANSICHT 3: AUFTRÄGE JE MASCHINE (mit Min/Sec <-> Dezimal & aufklappbaren Folgeaufträgen)
    ============================================================ */
 
+
+function getOrCreateMachineBlock(m) {
+  const mName = M[m];
+  let blk = st.auslastung.blocks.find(b => b.name === mName);
+  if (!blk) {
+    if (st.auslastung.blocks.length === 1 && !st.auslastung.blocks[0].name && !st.auslastung.blocks[0].rows.some(r => r.task)) {
+      blk = st.auslastung.blocks[0];
+      blk.name = mName;
+      blk.art = defaultModeFor(m);
+    } else {
+      blk = newBlock(mName);
+      st.auslastung.blocks.push(blk);
+    }
+    applyPinnedToBlock(blk);
+  }
+  const ord = ordGet(m);
+  if (ord && ord.artNr && !blk.teil) blk.teil = ord.artNr;
+  if (ord && ord.total && !numI(blk.stk)) blk.stk = String(ord.total);
+  if (ord && ord.mpp && !clean(blk.zyk)) { blk.zyk = String(ord.mpp).replace(".", ","); blk.zu = "min"; }
+  return blk;
+}
+
+function renderOrderTasksEditor(m) {
+  const listEl = document.getElementById("o_orderTasksList");
+  const lblEl = document.getElementById("o_taskCountLbl");
+  if (!listEl) return;
+  const blk = getOrCreateMachineBlock(m);
+  const A = st.auslastung;
+  const validRows = blk.rows.map((r, ri) => ({r, ri})).filter(({r}) => r.task || num(r.min) > 0 || blk.rows.length === 1);
+  if (lblEl) lblEl.textContent = `${blk.rows.filter(r => r.task).length} Aufgabe(n)`;
+
+  listEl.innerHTML = validRows.map(({r, ri}) => {
+    const mins = Math.round(rowMin(r, blk) * 10) / 10;
+    return `<div class="sr" data-otri="${ri}" style="grid-template-columns:1.4fr 110px 120px 120px 80px 38px">
+      <select data-otf="task">
+        <option value="">Aufgabe wählen…</option>
+        ${A.tasks.map(t => `<option${t===r.task?" selected":""}>${esc(t)}</option>`).join("")}
+        ${r.task && !A.tasks.includes(r.task) ? `<option selected>${esc(r.task)}</option>` : ""}
+      </select>
+      <div class="fld">
+        <input type="text" inputmode="decimal" data-otf="min" placeholder="Min" value="${esc(r.min)}">
+        <select class="us" data-otf="unit"><option value="min"${r.unit!=="s"?" selected":""}>min</option><option value="s"${r.unit==="s"?" selected":""}>s</option></select>
+      </div>
+      <select data-otf="mode">
+        ${MODES.map(([mk, ml]) => `<option value="${mk}"${mk===r.mode?" selected":""}>${ml}</option>`).join("")}
+      </select>
+      <input type="text" inputmode="numeric" data-otf="n" placeholder="${r.mode==="int"?"z.B. 10":r.mode==="fix"?"Anzahl":"—"}" value="${esc(r.n||"")}" ${r.mode==="teil"?"disabled":""}>
+      <span class="res" style="font-size:12.5px">${fm2(mins)}m</span>
+      <button type="button" class="x" data-a="delOrderTaskRow" data-m="${m}" data-ri="${ri}" title="Aufgabe entfernen">✕</button>
+    </div>`;
+  }).join("");
+}
+
 function updateOrderQuickCalc() {
   const box = document.getElementById("o_quickCalc");
   if (!box) return;
@@ -1900,20 +1952,14 @@ function ordersView() {
     const msCur = decToMinSec(d.mpp);
     const msNext = decToMinSec(d.nextMpp);
     const hasNextData = d.nextSame && d.nextSame !== "none";
-    const unm = d.unmMode ? {mode:d.unmMode, h:d.unmH} : (st.articleUnmanned[d.artNr] ? {mode:st.articleUnmanned[d.artNr].mode||"none", h:st.articleUnmanned[d.artNr].h} : {mode:"none", h:""});
+
 
     return `<h2>${esc(M[m])} – Auftrag bearbeiten</h2>
       <div class="card">
         <div class="fr"><label>Status</label><select id="o_status">${STA.map(s => `<option${(d.status||STA[0])===s?" selected":""}>${s}</option>`).join("")}</select></div>
         ${defaultModeFor(m) === "hand"
           ? `<div class="fr"><label>Betriebsart</label><div class="hint" style="margin:0">Manuell – läuft nur, wenn jemand eingeteilt ist</div></div>`
-          : `<div class="fr"><label>Betriebsart</label><select id="o_art"><option value="">Robotisiert</option><option value="hand"${d.art==="hand"?" selected":""}>Von Hand bedient (nicht robotisiert)</option></select></div>
-        <div class="fr"><label>Mannlos-Freigabe (gilt für den Artikel)</label>
-          <div class="time-conv-sub">
-            <select id="o_unmMode"><option value="none"${unm.mode==="none"?" selected":""}>keine – nur mit Personal</option><option value="h"${unm.mode==="h"?" selected":""}>bis … Stunden ohne Personal</option><option value="full"${unm.mode==="full"?" selected":""}>komplett ohne Personal</option></select>
-            <input id="o_unmH" type="text" inputmode="decimal" placeholder="Std." value="${esc(unm.h||"")}" style="max-width:90px"><span>h</span>
-          </div>
-        </div>`}
+          : `<div class="fr"><label>Betriebsart</label><select id="o_art"><option value="">Robotisiert (Mannlos-Freigabe direkt in der Schichtplanung)</option><option value="hand"${d.art==="hand"?" selected":""}>Von Hand bedient (nicht robotisiert)</option></select></div>`}
         <div class="fr"><label>Artikelnummer</label><input id="o_artNr" type="text" value="${esc(d.artNr??"")}" placeholder="z. B. 450-1029"></div>
         <div class="fr"><label>Auftragsnummer</label><input id="o_order" type="text" value="${esc(d.order??"")}" placeholder="z. B. FA-2026-881"></div>
         <div class="fr"><label>Gesamtstück</label><input id="o_total" type="number" step="any" value="${esc(d.total??"")}"></div>
@@ -1975,6 +2021,20 @@ function ordersView() {
               </div>
             </div>
             <div class="fr"><label>Folge-Rüstzeit (h)</label><input id="o_nextSetup" type="number" step="any" value="${esc(d.nextSetup??"")}" placeholder="z. B. 1.5"></div>
+          </div>
+        </details>
+
+        <details class="next-ord-box" open style="margin-top:12px">
+          <summary>
+            <span>▸ Zusatzaufgaben für diesen Auftrag (anklicken zum Auf-/Zuklappen)</span>
+            <span style="font-size:12px;font-weight:400" id="o_taskCountLbl">Wird geladen…</span>
+          </summary>
+          <div class="next-ord-inner" id="o_orderTasksBox">
+            <p class="hint" style="margin-top:0">Hier kannst du Zusatzaufgaben direkt zum Auftrag/zur Maschine hinzufügen (z. B. Entgraten, Messen, Reinigen). Sie werden in „Auslastung &amp; Aufgaben“ gespeichert und stehen in der „Schichtplanung“ zur Zuteilung an Mitarbeiter bereit.</p>
+            <div id="o_orderTasksList"></div>
+            <div class="tools" style="margin-top:10px">
+              <button type="button" class="btn s" data-a="addOrderTaskRow" data-m="${m}">+ Zusatzaufgabe hinzufügen</button>
+            </div>
           </div>
         </details>
 
@@ -2095,6 +2155,62 @@ function matrixView() {
         <thead><tr><th>Mitarbeiter</th>${M.map(n => `<th title="${esc(n)}">${esc(n.replace(/ - /g," ").slice(0,9))}</th>`).join("")}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
+    </div>
+
+    <h2>Allgemeine Einstellungen &amp; Stammdaten</h2>
+    <div class="card">
+      <div class="grid3" style="max-width:460px;align-items:end">
+        <div>
+          <label>Standard-Verteilzeit für Aufträge (%)</label>
+          <div class="fld"><input type="text" inputmode="decimal" id="globalVzInput" value="${esc(st.vz ?? 10)}"><span class="u">%</span></div>
+        </div>
+        <div>
+          <label>Standard-Wegzeit zwischen Maschinen</label>
+          <div class="fld"><input type="text" inputmode="decimal" id="travelDefaultSec" value="${esc(st.travelDefaultSec ?? 30)}"><span class="u">s</span></div>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:8px">Die Standard-Verteilzeit gilt für alle Aufträge, bei denen kein eigener Wert eingetragen ist.</p>
+    </div>
+
+    <div class="card">
+      <details class="tasks-box"${cur.tasksOpen !== false ? " open" : ""}>
+        <summary style="cursor:pointer;font-weight:700">▾ Aufgaben-Auswahlliste verwalten (${st.auslastung.tasks.length} Tätigkeiten)</summary>
+        <p class="hint" style="margin-top:8px">Diese Tätigkeiten stehen in „Aufträge“ und „Auslastung &amp; Aufgaben“ in der Auswahlliste bereit.</p>
+        <div class="tools" style="margin-top:10px">
+          <input type="text" id="newTaskInput" placeholder="Neue Aufgabe (z. B. Entgraten, Lasern…)" style="max-width:280px">
+          <button type="button" class="btn primary" data-a="addTaskItem">Hinzufügen</button>
+        </div>
+        <div class="chips">
+          ${st.auslastung.tasks.map((t, i) => `<span class="tchip">${esc(t)}<button type="button" data-a="delTaskItem" data-ti="${i}">✕</button></span>`).join("")}
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <details class="travel-box"${cur.travelOpen ? " open" : ""}>
+        <summary style="cursor:pointer;font-weight:700">▾ Wegzeiten zwischen Maschinen (in Sekunden)</summary>
+        <p class="hint" style="margin-top:8px">Zeit in <b>Sekunden</b> für den Weg zwischen zwei Maschinen (gilt in beide Richtungen). Der Ablaufplan nimmt den passenden Wert automatisch. Ist ein Weg leer, gilt der Standardwert (${esc(st.travelDefaultSec ?? 30)} s).</p>
+        <div class="tools" style="margin-bottom:10px">
+          <button type="button" class="btn s ghost" data-a="copyTravelList">Liste kopieren</button>
+        </div>
+        <div style="display:grid;gap:10px">
+          ${M.slice(0, -1).map((fromName, i) => {
+            const targets = M.slice(i + 1).map((toName, offset) => {
+              const j = i + 1 + offset;
+              const pk = pairKey(i, j);
+              const val = (st.travelPairs && st.travelPairs[pk] !== undefined) ? st.travelPairs[pk] : "";
+              return `<div style="display:flex;align-items:center;gap:6px;min-width:0">
+                <span style="flex:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">→ ${esc(toName)}</span>
+                <div class="fld" style="width:88px;flex:0 0 88px"><input type="text" inputmode="decimal" data-tp="${esc(pk)}" placeholder="${esc(st.travelDefaultSec ?? 30)}" value="${esc(val)}" style="min-height:32px;padding:3px 22px 3px 6px;font-size:13px"><span class="u" style="right:6px;font-size:11.5px">s</span></div>
+              </div>`;
+            }).join("");
+            return `<div style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)">
+              <div style="font-weight:700;font-size:13px;margin-bottom:6px">Von ${esc(fromName)}</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px 12px">${targets}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </details>
     </div>`;
 }
 
@@ -2206,7 +2322,7 @@ function render() {
     else if (cur.tool === "orders") app.innerHTML = ordersView();
     else if (cur.tool === "matrix") app.innerHTML = matrixView();
     else if (cur.tool === "day") app.innerHTML = dayView();
-    if (cur.tool === "orders" && cur.edit != null) updateOrderQuickCalc();
+    if (cur.tool === "orders" && cur.edit != null) { updateOrderQuickCalc(); renderOrderTasksEditor(cur.edit); }
   } catch (err) {
     console.error(err);
     app.innerHTML = `<div class="card" style="border-left:4px solid var(--bad)">
@@ -2446,6 +2562,27 @@ document.addEventListener("click", ev => {
   // Aufträge bearbeiten
   if (a.a === "editOrd") { cur.edit = +a.m; cur.tool = "orders"; render(); return; }
   if (a.a === "ocancel") { cur.edit = null; render(); return; }
+  if (a.a === "addOrderTaskRow") {
+    const m = +a.m;
+    const blk = getOrCreateMachineBlock(m);
+    blk.rows.push(newRow(false));
+    savePinnedForMachine(blk);
+    saveArticleProfile(blk);
+    save();
+    renderOrderTasksEditor(m);
+    return;
+  }
+  if (a.a === "delOrderTaskRow") {
+    const m = +a.m, ri = +a.ri;
+    const blk = getOrCreateMachineBlock(m);
+    blk.rows.splice(ri, 1);
+    if (!blk.rows.length) blk.rows.push(newRow(false));
+    savePinnedForMachine(blk);
+    saveArticleProfile(blk);
+    save();
+    renderOrderTasksEditor(m);
+    return;
+  }
   if (a.a === "osave") {
     const m = cur.edit;
     const prevOrd = ordGet(m);
@@ -2467,15 +2604,14 @@ document.addEventListener("click", ev => {
       nextMpp: num(document.getElementById("o_nextMpp").value),
       nextSetup: num(document.getElementById("o_nextSetup").value),
       art: (document.getElementById("o_art") || {}).value === "hand" ? "hand" : "",
-      unmMode: (document.getElementById("o_unmMode") || {}).value || "none",
-      unmH: num((document.getElementById("o_unmH") || {}).value),
+      unmMode: prevOrd?.unmMode || "none",
+      unmH: prevOrd?.unmH || 0,
       updatedAt: Date.now()
     };
     if (o.total > 0 && !(o.mpp > 0) && !confirm("Laufzeit pro Stück fehlt (0) – die Fertigstellung wird dann sofort berechnet. Trotzdem speichern?")) return;
     if (o.total > 0 && o.good + o.scrap > o.total && !confirm("Gutteile + Ausschuss sind größer als die Gesamtstückzahl. Trotzdem speichern?")) return;
     o.finishAt = Date.now() + runMin(o, o.status) * 60000;
     ordSet(m, o);
-    if (o.artNr && defaultModeFor(m) === "robot") st.articleUnmanned[o.artNr] = {mode:o.unmMode, h:o.unmH};
 
     // Artikelnummer in Autocomplete-Liste aufnehmen
     if (o.artNr && !st.auslastung.teile.includes(o.artNr)) {
@@ -2669,8 +2805,6 @@ document.addEventListener("input", ev => {
     document.getElementById("o_nextMpp_m").value = ev.target.value.trim() ? ms.m : "";
     document.getElementById("o_nextMpp_s").value = ev.target.value.trim() ? ms.s : "";
   } else if (id === "o_artNr") {
-    const u = st.articleUnmanned[ev.target.value.trim()], sm = document.getElementById("o_unmMode");
-    if (u && sm) { sm.value = u.mode || "none"; document.getElementById("o_unmH").value = u.h || ""; }
     const ns = document.getElementById("o_nextSame");
     if (ns && ns.value === "same") {
       const nArt = document.getElementById("o_nextArtNr");
@@ -2720,8 +2854,34 @@ document.addEventListener("change", ev => {
     updateOrderQuickCalc();
     return;
   }
+  const otRow = t.closest("[data-otri]");
+  if (otRow && t.dataset.otf && cur.tool === "orders" && cur.edit != null) {
+    const m = cur.edit;
+    const blk = getOrCreateMachineBlock(m);
+    const ri = +otRow.dataset.otri;
+    const r = blk.rows[ri];
+    if (r) {
+      r[t.dataset.otf] = t.value;
+      if (t.dataset.otf === "mode") { r.n = ""; r.wk = null; r.fg = ""; }
+      savePinnedForMachine(blk);
+      saveArticleProfile(blk);
+      const newMin = Math.round(rowMin(r, blk));
+      Object.values(st.days).forEach(dayObj => {
+        (dayObj.extraSeg || []).forEach(x => {
+          if (x.srcType === "orderTask" && x.srcMIdx === m && x.srcRi === ri) {
+            if (r.task) x.title = r.task;
+            x.min = newMin;
+          }
+        });
+      });
+      save();
+      renderOrderTasksEditor(m);
+    }
+    return;
+  }
   if (cur.tool === "orders" && cur.edit != null && t.closest("#app")) {
     updateOrderQuickCalc();
+    renderOrderTasksEditor(cur.edit);
   }
 
   // Zoom in Simulation
@@ -2793,7 +2953,24 @@ document.addEventListener("change", ev => {
   if (mc && t.dataset.j) {
     const mIdx = +mc.dataset.m;
     const j = J(k, mIdx); D(k).e = 1;
-    j[t.dataset.j] = t.dataset.j === "rue" ? (t.checked ? 1 : 0) : t.value;
+    const field = t.dataset.j;
+    if (field === "rue") {
+      j.rue = t.checked ? 1 : 0;
+    } else if (field === "unmMode") {
+      j.unmMode = t.value;
+      const d = ordGet(mIdx);
+      if (d && d.artNr && defaultModeFor(mIdx) === "robot") {
+        st.articleUnmanned[d.artNr] = { mode: j.unmMode, h: num(j.unmH) };
+      }
+    } else if (field === "unmH") {
+      j.unmH = num(t.value);
+      const d = ordGet(mIdx);
+      if (d && d.artNr && defaultModeFor(mIdx) === "robot") {
+        st.articleUnmanned[d.artNr] = { mode: j.unmMode || "h", h: j.unmH };
+      }
+    } else {
+      j[field] = t.value;
+    }
     save(); render(); return;
   }
 
@@ -2875,6 +3052,10 @@ document.addEventListener("change", ev => {
         }
       }
     }
+    save(); render(); return;
+  }
+  if (t.id === "globalVzInput") {
+    st.vz = Math.max(0, num(t.value));
     save(); render(); return;
   }
   if (t.id === "travelDefaultSec") {
